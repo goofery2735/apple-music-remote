@@ -1,0 +1,1088 @@
+@font-face {
+  font-family: "Bricolage"; font-style: normal; font-weight: 200 800; font-display: swap;
+  src: url("fonts/bricolage-grotesque-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Bricolage"; font-style: normal; font-weight: 200 800; font-display: swap;
+  src: url("fonts/bricolage-grotesque-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Hanken"; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url("fonts/hanken-grotesk-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Hanken"; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url("fonts/hanken-grotesk-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  color-scheme: dark;
+  --field: #0b0a0d;
+  --paper: #f4f1ec;
+  --paper-2: rgba(244, 241, 236, 0.72);
+  --paper-3: rgba(244, 241, 236, 0.5);
+  --line: rgba(244, 241, 236, 0.1);
+  --accent: #ff5a6e;
+  --danger: #ff7a6b;
+  --font-display: "Bricolage", "Noto Sans Thai", system-ui, sans-serif;
+  --font: "Hanken", "Noto Sans Thai", system-ui, sans-serif;
+  --r-surface: 34px;
+  --r-control: 14px;
+  --r-art: 8px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --dock-h: 58px;
+  --dock-bottom: calc(14px + var(--safe-bottom));
+  /* app.js replaces these with curves sampled from the real spring presets */
+  --sp-pop: cubic-bezier(0.3, 1.3, 0.6, 1);
+  --sp-pop-d: 560ms;
+  --sp-snappy: cubic-bezier(0.3, 1.1, 0.6, 1);
+  --sp-snappy-d: 420ms;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; -webkit-user-drag: none; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+
+body {
+  font-family: var(--font);
+  background: var(--field);
+  color: var(--paper);
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior: none;
+  overflow: hidden;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+input, textarea { user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
+button, input { font: inherit; color: inherit; }
+button { background: none; border: 0; cursor: pointer; transform: scale(var(--press, 1)); }
+button:disabled { cursor: default; }
+
+button:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--paper);
+  outline-offset: 2px;
+}
+
+svg {
+  display: block; width: 22px; height: 22px;
+  fill: none; stroke: currentColor; stroke-width: 1.9;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+
+/* ---------- field ---------- */
+.bg { position: fixed; inset: 0; z-index: 0; overflow: hidden; background: var(--field); pointer-events: none; }
+.bg-canvas { display: block; width: 100%; height: 100%; }
+
+/* ---------- player ---------- */
+.app {
+  position: fixed; inset: 0; z-index: 2;
+  display: flex; justify-content: center;
+  transform-origin: 50% 40%;
+  /* No permanent will-change: a full-screen GPU layer (~10 MB on the phone) for a scale that
+     only runs while the sheet opens. applySheet() sets it for the duration instead. */
+}
+
+.player {
+  position: relative;
+  width: 100%; max-width: 520px; height: 100%;
+  display: flex; flex-direction: column; justify-content: center;
+  --volume-h: 46px;
+  --art: min(78.5vw, 327px, calc(100dvh - 516px));
+  /* WebView can report no cutout inset, so always clear a punch-hole camera. */
+  padding-top: max(var(--safe-top), 40px);
+  padding-bottom: calc(var(--dock-h) + var(--dock-bottom) + 10px + var(--volume-h));
+}
+
+.stage {
+  position: relative;
+  flex: none;
+  height: calc(var(--art) * 1.1);
+  touch-action: pan-y;
+  cursor: grab;
+}
+
+.art {
+  position: absolute; inset: 0; margin: auto;
+  width: var(--art); height: var(--art);
+  border-radius: 22px;
+  overflow: hidden;
+  background: rgba(244, 241, 236, 0.06);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.34);
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+
+.art img {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%; object-fit: cover; display: block;
+}
+body.tab-other .art { will-change: auto; }
+/* iPad: dropping the layer made the cover come back blurry for a moment on Now Playing. */
+html.ios body.tab-other .art { will-change: transform; }
+.art img.art-old { z-index: 2; pointer-events: none; transition: opacity 320ms ease; }
+.art img.art-old.out { opacity: 0; }
+
+.art-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--paper-3); }
+.art-empty svg { width: 54px; height: 54px; stroke-width: 1.4; }
+
+.deck {
+  flex: none;
+  width: 100%; max-width: 380px; margin: 30px auto 0;
+  padding: 0 26px;
+}
+
+.meta { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.meta-copy { min-width: 0; flex: 1; }
+
+/* Generous line boxes: Thai tone marks sit above the Latin ascender and clip inside overflow:hidden. */
+.title {
+  font-family: var(--font-display);
+  font-size: clamp(25px, 7.4vw, 30px); font-weight: 780; letter-spacing: -0.02em; line-height: 1.32;
+  white-space: nowrap; overflow: hidden;
+}
+.artist {
+  font-size: 17px; font-weight: 620; line-height: 1.4; color: var(--paper-2);
+  white-space: nowrap; overflow: hidden;
+}
+
+.meta-copy.swapping .title { animation: textSwap var(--sp-pop-d) var(--sp-pop); }
+.meta-copy.swapping .artist { animation: textSwap var(--sp-pop-d) var(--sp-pop) 40ms backwards; }
+@keyframes textSwap {
+  from { opacity: 0; transform: translate3d(calc(var(--swap-dir, 0) * 34px), calc((1 - var(--swap-abs, 0)) * 8px), 0); }
+  to { opacity: 1; transform: none; }
+}
+
+.marquee { display: block; }
+.marquee-inner { display: inline-block; white-space: nowrap; will-change: transform; }
+/* An edge only fades where text is actually cut off: at rest on the start of the text the
+   left edge is sharp, and at rest on the end the right edge is sharp. */
+@property --fade-l { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --fade-r { syntax: "<length>"; inherits: false; initial-value: 10px; }
+.marquee.marquee-on {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%);
+  animation: marqueeFade var(--marquee-duration, 6s) linear infinite alternate;
+}
+.marquee.marquee-on .marquee-inner { animation: marquee var(--marquee-duration, 6s) ease-in-out infinite alternate; }
+/* html.ios: static fade; animating it redraws the title mask every frame. The same
+   look without animating it: the fade sits in 10 px of padding either side, so resting text is clear of it. */
+html.ios .marquee.marquee-on {
+  margin-left: -10px; margin-right: -10px; padding-left: 10px; padding-right: 10px;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+  animation: none;
+}
+/* Moved by app.js on the iPad (stepMarquees), see there for why. */
+html.ios .marquee.marquee-on .marquee-inner { animation: none; }
+@keyframes marqueeFade {
+  0%, 12% { --fade-l: 0px; --fade-r: 10px; }
+  20%, 80% { --fade-l: 10px; --fade-r: 10px; }
+  88%, 100% { --fade-l: 10px; --fade-r: 0px; }
+}
+@keyframes marquee {
+  0%, 12% { transform: translateX(0); }
+  88%, 100% { transform: translateX(var(--marquee-distance, -40px)); }
+}
+
+.meta-cta {
+  justify-self: start;
+  margin-top: 6px;
+  min-height: 40px; padding: 0 14px;
+  border-radius: var(--r-control);
+  background: var(--paper); color: var(--field);
+  font-size: 15px; font-weight: 650;
+}
+
+.icon-btn {
+  display: grid; place-items: center; flex: none;
+  width: 44px; height: 44px;
+  border-radius: 50%;
+  color: var(--paper-2);
+}
+.icon-btn svg { width: 20px; height: 20px; }
+
+/* ---------- comet slider ---------- */
+.slider { position: relative; height: 36px; --rail: 5px; touch-action: none; }
+.slider.slim { --rail: 4px; }
+
+.slider input[type="range"] {
+  position: absolute; inset: 0; z-index: 3;
+  -webkit-appearance: none; appearance: none;
+  width: 100%; height: 100%; margin: 0;
+  background: transparent; cursor: pointer; opacity: 0;
+  touch-action: none;
+}
+.slider input:disabled { cursor: default; }
+.slider:has(input:focus-visible) .thumb { outline: 2px solid var(--paper); outline-offset: 2px; }
+
+.rail {
+  position: absolute; left: 0; right: 0; top: 50%;
+  height: var(--rail); margin-top: calc(var(--rail) / -2);
+  border-radius: 99px; overflow: hidden;
+  background: rgba(244, 241, 236, 0.2);
+  transform: scaleY(var(--swell, 1));
+}
+.fill {
+  position: absolute; inset: 0;
+  background: var(--paper);
+  transform-origin: 0 50%; transform: scaleX(0);
+  will-change: transform;
+}
+
+.thumb {
+  position: absolute; left: 0; top: 50%;
+  width: 16px; height: 16px; margin-top: -8px;
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+.slider.slim .thumb { width: 14px; height: 14px; margin-top: -7px; border-radius: 7px; }
+
+.thumb-glass {
+  position: absolute; left: -48px; right: -48px; top: -30px; bottom: -30px;
+  width: calc(100% + 96px); height: calc(100% + 60px);
+  z-index: 2; pointer-events: none; opacity: 0;
+}
+
+.times {
+  display: flex; justify-content: space-between;
+  margin-top: -7px;
+  font-size: 12px; font-weight: 550; color: var(--paper-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- transport ---------- */
+.transport {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 2px -4px 0;
+}
+
+.tbtn { display: grid; place-items: center; flex: none; width: 46px; height: 46px; border-radius: 50%; color: var(--paper); position: relative; }
+.tbtn.skip svg { width: 30px; height: 30px; }
+.tbtn.side { color: var(--paper-3); transition: color 180ms ease; }
+.tbtn.side svg { width: 20px; height: 20px; }
+.tbtn.side.on { color: var(--accent); }
+
+.tbtn.play { width: 62px; height: 62px; background: var(--paper); color: var(--field); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32); }
+.tbtn.play svg { width: 31px; height: 31px; fill: currentColor; stroke: currentColor; stroke-width: 1.6; }
+
+.repeat-one {
+  position: absolute; right: 6px; top: 7px;
+  font: 800 11px/1 var(--font); font-style: normal;
+  color: var(--accent);
+  display: none;
+}
+.tbtn[data-mode="One"] .repeat-one { display: block; }
+
+.volume-main {
+  position: absolute; left: 0; right: 0;
+  bottom: calc(var(--dock-h) + var(--dock-bottom) + 10px);
+  max-width: 380px; margin: 0 auto; padding: 0 26px;
+  display: grid; grid-template-columns: 22px minmax(0, 1fr) 22px; align-items: center; gap: 12px;
+}
+.vol-icon { display: grid; place-items: center; color: var(--paper-3); }
+.vol-icon svg { width: 18px; height: 18px; }
+
+/* ---------- dock ---------- */
+.dock {
+  position: fixed; z-index: 31;
+  left: 50%; bottom: var(--dock-bottom);
+  width: min(calc(100vw - 28px), 492px); height: var(--dock-h);
+  margin-left: calc(min(calc(100vw - 28px), 492px) / -2);
+  display: flex; align-items: stretch; gap: 2px;
+  padding: 6px;
+  transform-origin: 50% 100%;
+  transform: scale(var(--press-glass, 1));
+  touch-action: none;
+}
+body.no-webgl .dock { border-radius: 32px; }
+
+.tab-btn {
+  position: relative; z-index: 2;
+  flex: 0 0 58px;
+  display: flex; align-items: center; justify-content: center; gap: 9px;
+  border-radius: 26px;
+  color: var(--paper);
+  min-width: 0;
+}
+.tab-btn.wide { flex: 1 1 auto; justify-content: flex-start; padding: 0 16px; }
+.tab-icon { display: grid; place-items: center; flex: none; }
+.output-name {
+  font-size: 14px; font-weight: 620;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+
+/* ---------- glass surfaces ---------- */
+.surface-glass {
+  position: absolute; left: -44px; top: -44px;
+  width: calc(100% + 88px); height: calc(100% + 88px);
+  z-index: 0; pointer-events: none;
+}
+
+body.no-webgl .dock, body.no-webgl .sheet-clip, body.no-webgl .menu-list, body.no-webgl .menu-pill {
+  background: rgba(30, 28, 34, 0.72);
+  box-shadow: inset 0 0 0 1px rgba(244, 241, 236, 0.12);
+  backdrop-filter: blur(28px) saturate(1.5);
+  -webkit-backdrop-filter: blur(28px) saturate(1.5);
+}
+/* Nav bar matches the clearer liquid look: light tint, no frost. */
+body.no-webgl .dock {
+  background: rgba(30, 28, 34, 0.3);
+  backdrop-filter: blur(3px) saturate(1.5);
+  -webkit-backdrop-filter: blur(3px) saturate(1.5);
+}
+body.no-webgl .sheet-clip { border-radius: var(--r-surface); }
+body.no-webgl .menu-list, body.no-webgl .menu-pill { border-radius: 26px; }
+
+#sheetGlass { height: calc(100% + 88px + var(--dock-h) + 40px); }
+.menu .surface-glass { top: -112px; height: calc(100% + 156px); }
+
+/* ---------- sheet ---------- */
+.panel-scrim {
+  position: fixed; inset: 0; z-index: 20;
+  background: rgba(8, 7, 10, 0.3);
+  opacity: 0;
+  backdrop-filter: blur(16px) saturate(1.2);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+}
+
+.panel-sheet {
+  position: fixed; z-index: 30;
+  left: 50%;
+  bottom: calc(var(--dock-h) + var(--dock-bottom) + 10px + var(--kb, 0px));
+  width: min(calc(100vw - 20px), 500px);
+  margin-left: calc(min(calc(100vw - 20px), 500px) / -2);
+  height: min(70dvh, 620px);
+  touch-action: none;
+}
+/* Fullscreen Android keeps the full layout height under the keyboard, so subtract it here. */
+body.kb-open .panel-sheet {
+  bottom: calc(10px + var(--safe-bottom) + var(--kb, 0px));
+  height: min(calc(100dvh - var(--kb, 0px) - 66px), 440px);
+}
+
+.sheet-clip { position: absolute; inset: 0; z-index: 1; overflow: hidden; }
+.sheet-content { position: absolute; inset: 0; display: flex; flex-direction: column; will-change: transform, opacity; }
+
+.sheet-grabber { flex: none; height: 26px; display: grid; place-items: center; cursor: grab; touch-action: none; }
+.sheet-grabber::after { content: ""; width: 38px; height: 5px; border-radius: 3px; background: var(--paper-3); }
+
+.tab-panel {
+  display: none;
+  flex: 1; min-height: 0;
+  padding: 2px 20px calc(16px + var(--safe-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  /* Rows fade out at the bottom edge instead of being sliced, which also hints there is more to scroll. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent 100%);
+}
+.tab-panel.active { display: block; }
+/* A tab sliding out keeps its old spot (app.js sets the box) over the new one. */
+.tab-panel.leaving { display: block; position: absolute; pointer-events: none; }
+#tab-lyrics.leaving:not(.active) { visibility: visible; content-visibility: visible; }
+/* Lyrics are thousands of letter boxes; laying them out again on every switch cost ~74 ms
+   on the phone. While another tab is showing, the panel stays laid out but skipped
+   (content-visibility keeps its layout), out of the way at the same width. */
+#tab-lyrics:not(.active) {
+  display: block;
+  position: absolute; left: 0; right: 0; top: 0; bottom: 0;
+  visibility: hidden; content-visibility: hidden; pointer-events: none;
+}
+.sheet-title { font-family: var(--font-display); font-size: 25px; font-weight: 680; letter-spacing: -0.015em; line-height: 1.3; margin-bottom: 10px; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0 4px; min-height: 36px; }
+.lbl { font-size: 14px; font-weight: 600; color: var(--paper-2); }
+.hint { font-size: 14px; line-height: 1.45; color: var(--paper-2); }
+.hint:empty { display: none; }
+
+.text-btn { min-height: 36px; padding: 0 2px; font-size: 14px; font-weight: 650; color: var(--paper); }
+.text-btn.busy { opacity: 0.5; pointer-events: none; }
+
+.line-btn {
+  display: flex; align-items: center; gap: 12px;
+  width: 100%; min-height: 50px;
+  font-size: 16px; font-weight: 600; text-align: left;
+}
+.line-btn svg { width: 21px; height: 21px; color: var(--paper-2); }
+.line-btn[aria-pressed="true"] { color: var(--accent); }
+.line-btn[aria-pressed="true"] svg { color: var(--accent); }
+/* A setting shows its state with a switch, so its label stays the normal colour. */
+.line-btn.danger, .line-btn.danger svg { color: var(--danger); }
+.line-btn.toggle[aria-pressed="true"] { color: inherit; }
+.line-btn.toggle[aria-pressed="true"] svg { color: var(--paper-2); }
+.switch {
+  position: relative; flex: none; margin-left: auto;
+  width: 46px; height: 28px; border-radius: 14px;
+  background: rgba(244, 241, 236, 0.2);
+  transition: background 180ms ease;
+}
+.switch::after {
+  content: ""; position: absolute; top: 3px; left: 3px;
+  width: 22px; height: 22px; border-radius: 50%;
+  background: #f4f1ec; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: transform 180ms ease;
+}
+.line-btn[aria-pressed="true"] .switch { background: var(--accent); }
+.line-btn[aria-pressed="true"] .switch::after { transform: translateX(18px); }
+
+/* ---------- lists ---------- */
+.list { display: flex; flex-direction: column; min-width: 0; }
+
+.row { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 60px; padding: 7px 0; }
+.row-art {
+  width: 46px; height: 46px; flex: none;
+  border-radius: var(--r-art); overflow: hidden;
+  background: rgba(244, 241, 236, 0.08);
+  display: grid; place-items: center;
+  color: var(--paper-3);
+}
+.row-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.row-body { min-width: 0; flex: 1; }
+.row-title, .row-sub, .now-title, .now-artist, .device-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-title { font-size: 16px; font-weight: 600; line-height: 1.35; }
+.row-sub { font-size: 14px; line-height: 1.35; color: var(--paper-2); }
+.row-time { flex: none; font-size: 13px; color: var(--paper-2); font-variant-numeric: tabular-nums; }
+.swipe-row .row-time { opacity: calc(1 - var(--reveal, 0)); }
+.row-actions { display: flex; align-items: center; flex: none; margin-right: -8px; }
+.row.current .row-title { color: var(--accent); }
+
+@property --drag { syntax: "<length>"; inherits: true; initial-value: 0px; }
+
+.swipe-row { position: relative; overflow: hidden; contain: layout paint; min-width: 0; --drag: 0px; --arm: 0; }
+
+.swipe-action {
+  position: absolute; top: 50%; right: 4px;
+  display: grid; place-items: center;
+  color: var(--field); opacity: 0;
+  transform: translate3d(max(0px, calc(56px - var(--drag, 0px))), -50%, 0);
+}
+.swipe-action.left { right: auto; left: 4px; transform: translate3d(min(0px, calc(var(--drag, 0px) - 56px)), -50%, 0); }
+/* Anchored to the row edge: past the open position it stretches, then pops into a rounded rectangle. */
+.swipe-action-inner {
+  width: max(44px, calc(var(--drag, 0px) - 12px + var(--arm, 0) * 6px));
+  height: calc(44px + var(--arm, 0) * 6px);
+  display: grid; place-items: center;
+  border-radius: calc(22px - var(--arm, 0) * 9px);
+  background: var(--danger);
+}
+.swipe-action.left .swipe-action-inner { background: var(--accent); }
+.swipe-action svg { width: 21px; height: 21px; }
+
+.swipe-row.swiping .swipe-action, .swipe-row.swiped-left .swipe-action, .swipe-row.swiped-right .swipe-action { opacity: 1; }
+.swipe-content { position: relative; z-index: 1; min-width: 0; touch-action: pan-y; }
+/* Only the row under the finger gets its own GPU layer; 20+ idle rows each holding one
+   cost ~15 MB of graphics memory on the phone (measured). */
+.swiping > .swipe-content { will-change: transform; }
+
+.swipe-row.queue-enter, .search-enter {
+  animation: rowIn var(--sp-pop-d) var(--sp-pop) backwards;
+  animation-delay: calc(min(var(--i, 0), 12) * 24ms);
+}
+@keyframes rowIn {
+  from { opacity: 0; transform: translate3d(0, 18px, 0) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+.swipe-row.queue-leaving { pointer-events: none; }
+
+.local-queue { margin-top: 12px; padding-top: 2px; border-top: 1px solid var(--line); }
+
+.now-row { display: flex; align-items: center; gap: 12px; padding: 4px 0 10px; }
+.now-row .row-art { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3); }
+/* Phone: every cover that flies between tabs (the player's and both bars') has corners and a
+   shadow in the same proportion to its size. A plain shrink of one then lands exactly on the
+   other, with no fades: fixed 22 px / 6 px / 8 px corners made each switch end in a visible
+   corner-and-shadow change or flicker. */
+body:not(.pad) { --cov-r: 0.0673; --cov-y: 0.0673; --cov-b: 0.165; --cov-a: rgba(0, 0, 0, 0.34); }
+body:not(.pad) .art {
+  border-radius: calc(var(--art) * var(--cov-r));
+  box-shadow: 0 calc(var(--art) * var(--cov-y)) calc(var(--art) * var(--cov-b)) var(--cov-a);
+}
+body:not(.pad) .now-row .row-art { --cs: 46px; }
+body:not(.pad) .lyrics-now .row-art { --cs: 60px; }
+body:not(.pad) .now-row .row-art, body:not(.pad) .lyrics-now .row-art {
+  border-radius: calc(var(--cs) * var(--cov-r));
+  box-shadow: 0 calc(var(--cs) * var(--cov-y)) calc(var(--cs) * var(--cov-b)) var(--cov-a);
+}
+/* The bars show just cover, title and artist (user removed the label and the bars). */
+.now-row .now-title { font-size: 17px; font-weight: 600; }
+.now-row .now-artist { font-size: 15px; }
+body:not(.pad) .now-row .row-art { cursor: pointer; }
+.now-body { min-width: 0; flex: 1; }
+.now-title { font-size: 16px; font-weight: 650; line-height: 1.35; }
+.now-artist { font-size: 14px; color: var(--paper-2); line-height: 1.35; }
+
+
+.empty { padding: 26px 8px; text-align: center; color: var(--paper-2); font-size: 15px; line-height: 1.5; }
+.skeleton { height: 60px; margin: 2px 0; border-radius: var(--r-control); background: rgba(244, 241, 236, 0.06); animation: pulse 1.2s ease-in-out infinite alternate; }
+@keyframes pulse { to { opacity: 0.45; } }
+
+/* ---------- search ---------- */
+.search-box {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 50px; padding: 2px 8px 2px 14px;
+  margin-bottom: 8px;
+  border-radius: 25px;
+  background: rgba(244, 241, 236, 0.1);
+}
+.search-box svg { width: 20px; height: 20px; color: var(--paper-2); flex: none; }
+.search-box input { flex: 1; min-width: 0; padding: 10px 0; border: 0; outline: 0; background: transparent; font-size: 17px; }
+.search-box input::placeholder { color: var(--paper-3); }
+.search-box input::-webkit-search-cancel-button { display: none; }
+.clear-btn { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; color: var(--paper-2); flex: none; }
+.clear-btn svg { width: 16px; height: 16px; }
+
+.suggest-chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 10px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.suggest-chips::-webkit-scrollbar { display: none; }
+.suggest-chip {
+  flex: none; display: inline-flex; align-items: center; gap: 6px;
+  max-width: 260px; min-height: 34px; padding: 0 14px;
+  border-radius: 17px; background: rgba(244, 241, 236, 0.1);
+  color: var(--paper); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.suggest-chip svg { width: 15px; height: 15px; flex: none; color: var(--paper-2); }
+.suggest-chip span { overflow: hidden; text-overflow: ellipsis; }
+
+.search-section-head { display: flex; align-items: center; justify-content: space-between; margin: 10px 0 2px; }
+.search-section-head h3 { margin: 0; font-size: 15px; font-weight: 650; color: var(--paper-2); }
+.search-section-head button { font-size: 14px; color: var(--accent); padding: 6px 2px; }
+.recent-row { display: flex; align-items: center; gap: 12px; min-height: 46px; cursor: pointer; }
+.recent-row > svg { width: 18px; height: 18px; flex: none; color: var(--paper-3); }
+.recent-row .recent-text { flex: 1; min-width: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-row .clear-btn { margin-right: -6px; }
+
+/* ---------- output ---------- */
+.vol-row { display: grid; grid-template-columns: 50px minmax(0, 1fr) 30px; align-items: center; gap: 10px; min-height: 44px; }
+.vol-name { font-size: 15px; font-weight: 600; color: var(--paper-2); }
+.vol-value { font-size: 14px; color: var(--paper-2); text-align: right; font-variant-numeric: tabular-nums; }
+
+.device-list { margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--line); }
+.device-row { display: flex; align-items: center; gap: 13px; min-height: 58px; cursor: pointer; transform: scale(var(--press, 1)); }
+.device-icon { display: grid; place-items: center; flex: none; color: var(--paper-2); }
+.device-icon svg { width: 23px; height: 23px; }
+.device-row.active .device-icon { color: var(--accent); }
+.device-name { flex: 1; min-width: 0; }
+.device-name strong { display: block; font-size: 16px; font-weight: 600; line-height: 1.35; }
+.device-name span { display: block; font-size: 13px; color: var(--paper-2); text-transform: capitalize; }
+.check { color: var(--accent); animation: rowIn var(--sp-pop-d) var(--sp-pop); }
+.device-actions { margin: 8px 0 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+
+/* ---------- connect ---------- */
+.sheet { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-end; justify-content: center; padding-bottom: var(--kb, 0px); }
+.sheet-scrim {
+  position: absolute; inset: 0;
+  background: rgba(8, 7, 10, 0.5);
+  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  animation: fadeIn 240ms ease;
+  transition: opacity 200ms ease;
+}
+.sheet.closing .sheet-scrim { opacity: 0; }
+@keyframes fadeIn { from { opacity: 0; } }
+
+.sheet-panel {
+  position: relative;
+  width: min(calc(100% - 20px), 500px);
+  margin-bottom: calc(10px + var(--safe-bottom));
+  max-height: calc(100dvh - var(--kb, 0px) - 20px);
+  overflow-y: auto;
+  padding: 22px 20px 20px;
+  border-radius: var(--r-surface);
+  background: rgba(30, 28, 34, 0.78);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.1), 0 24px 60px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(30px) saturate(1.6); -webkit-backdrop-filter: blur(30px) saturate(1.6);
+  animation: sheetIn var(--sp-pop-d) var(--sp-pop);
+  transition: transform 220ms ease, opacity 180ms ease;
+}
+.sheet.closing .sheet-panel { transform: translateY(40px) scale(0.96); opacity: 0; }
+@keyframes sheetIn { from { transform: translateY(120px) scale(0.9); opacity: 0; } }
+
+.sheet-panel.shake { animation: sheetShake 420ms var(--sp-pop); }
+@keyframes sheetShake { 0% { transform: translateX(-14px); } 50% { transform: translateX(10px); } 100% { transform: none; } }
+
+body.kb-open .sheet-panel .hint { display: none; }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; }
+.sheet-head .sheet-title { margin: 0; }
+.sheet-head .icon-btn { margin-right: -10px; }
+
+.field { display: block; margin: 14px 0; }
+.field .lbl { display: block; margin-bottom: 6px; }
+.field input {
+  width: 100%; padding: 13px 14px;
+  border: 0; border-radius: var(--r-control);
+  background: rgba(244, 241, 236, 0.1);
+  font-size: 17px; outline: none;
+}
+.field input::placeholder { color: var(--paper-3); }
+.field input:focus { box-shadow: inset 0 0 0 2px var(--paper); }
+
+.go-btn {
+  display: flex; align-items: center; justify-content: center;
+  width: 100%; min-height: 52px; margin-top: 6px;
+  border-radius: 26px;
+  background: var(--paper); color: var(--field);
+  font-size: 17px; font-weight: 700;
+}
+.go-btn.busy { opacity: 0.7; pointer-events: none; }
+.error { margin-top: 10px; font-size: 14px; color: var(--danger); }
+
+/* ---------- menu ---------- */
+.backdrop { position: fixed; inset: 0; z-index: 62; }
+
+/* Fits its longest option instead of a fixed 244 px. */
+.menu { position: fixed; z-index: 64; width: max-content; min-width: 150px; max-width: min(280px, calc(100vw - 20px)); }
+.menu-list, .menu-pill { position: relative; z-index: 1; will-change: transform, opacity; }
+
+.menu-list { padding: 6px; }
+.menu-list button {
+  display: block; width: 100%; min-height: 46px;
+  padding: 0 12px;
+  border-radius: var(--r-control);
+  font-size: 16px; font-weight: 550; text-align: left;
+}
+.menu-list button.danger { color: var(--danger); }
+.menu-sep { height: 1px; margin: 5px 12px; background: var(--line); }
+
+.menu-pill {
+  position: absolute; left: 0; right: 0; top: -66px; height: 58px;
+  display: flex; align-items: center; justify-content: space-around;
+  padding: 0 8px;
+}
+.menu-pill button { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; }
+
+/* ---------- status ---------- */
+.conn-banner, .toast {
+  position: fixed; left: 50%;
+  max-width: calc(100vw - 40px);
+  padding: 11px 16px;
+  border-radius: 22px;
+  background: rgba(30, 28, 34, 0.86);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 10px 26px rgba(0, 0, 0, 0.3);
+  backdrop-filter: blur(22px) saturate(1.5); -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  font-size: 14px; font-weight: 550; text-align: center;
+  opacity: 0; pointer-events: none;
+  transition: opacity 200ms ease, transform var(--sp-pop-d) var(--sp-pop);
+}
+.conn-banner { top: calc(12px + var(--safe-top)); z-index: 55; transform: translate(-50%, -24px) scale(0.9); }
+.conn-banner.show { opacity: 1; transform: translate(-50%, 0); }
+.toast { z-index: 70; bottom: calc(var(--dock-h) + var(--dock-bottom) + 14px); transform: translate(-50%, 24px) scale(0.9); }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.error { color: var(--danger); }
+
+::-webkit-scrollbar { width: 0; height: 0; }
+
+/* ---------- smaller screens ---------- */
+@media (max-height: 760px) {
+  .player { padding-top: max(var(--safe-top), 28px); }
+  .tbtn.play { width: 54px; height: 54px; }
+  .tbtn.play svg { width: 27px; height: 27px; }
+}
+@media (max-height: 660px) {
+  .player { --volume-h: 0px; --art: min(78.5vw, 327px, calc(100dvh - 456px)); }
+  .volume-main { display: none; }
+}
+
+/* ---------- phone: tabs, with the seek bar and buttons on every tab ---------- */
+/* More room under the nav bar (user preferred how it sits in the recent-apps card); the
+   controls ride on it, so the whole bottom half moves up together. */
+body:not(.pad) { --dock-bottom: calc(30px + var(--safe-bottom)); }
+/* Now Playing is the player itself. The other tabs fade the cover, title and volume out
+   and fill the space above the seek bar, which (with the buttons) never moves. */
+body:not(.pad) .player {
+  justify-content: flex-start; padding-bottom: calc(var(--dock-h) + var(--dock-bottom) + 63px);
+  /* The controls sit low now, so the cover can take more of the height. */
+  --art: min(84vw, 380px, calc(100dvh - 480px));
+}
+/* Cover and title sit in the middle of the space above the controls: the free space
+   is shared between above the cover and below the title. */
+body:not(.pad) .stage { margin-top: auto; }
+/* The deck's parts join the player column directly, so two auto margins (above the cover,
+   above the seek bar) can share the spare height. */
+body:not(.pad) .deck { display: contents; }
+body:not(.pad) .deck > * { width: 100%; max-width: var(--deck-w, 380px); margin-left: auto; margin-right: auto; padding-left: 26px; padding-right: 26px; flex: none; }
+/* The title rides on the controls (a fixed gap above the seek bar); the cover floats in
+   the middle of whatever height is left above the title. */
+body:not(.pad) .meta { margin-top: auto; padding-top: 22px; }
+body:not(.pad) .meta-cta { width: auto; padding: 0 14px; align-self: center; }
+/* The phone's volume keys set the PC volume, so no slider here (Output still has them). */
+body:not(.pad) .volume-main { display: none; }
+body:not(.pad) .seek-wrap { margin-top: 20px; }
+body:not(.pad) .deck > .transport { margin-top: 50px; padding-left: 22px; padding-right: 22px; }
+body:not(.pad) .stage, body:not(.pad) .meta, body:not(.pad) .meta-cta { transition: opacity 200ms ease; }
+body.tab-other .stage, body.tab-other .meta, body.tab-other .meta-cta { opacity: 0; pointer-events: none; }
+body:not(.pad) .lyrics-body { font-size: 34px; }
+/* Lyrics share the progress bar's left and right edges (the deck is up to 380 px wide,
+   centred, with 26 px inside it). Duet lines keep a smaller nudge to the side. */
+body:not(.pad) #tab-lyrics { padding-left: calc(max(0px, (100vw - var(--deck-w, 380px)) / 2) + 26px); padding-right: calc(max(0px, (100vw - var(--deck-w, 380px)) / 2) + 26px); }
+body:not(.pad) .lyrics-body.duet .ly-in { max-width: 94%; }
+body:not(.pad) .lyrics-body.plain { font-size: 30px; }
+/* Up Next's now-playing row, repeated above the lyrics. */
+.lyrics-now { display: none; }
+body:not(.pad)[data-panel="lyrics"] .lyrics-now:not([hidden]) { display: flex; flex: none; gap: 10px;
+  /* Measured from Apple Music on the same phone: cover top 75 px from the screen top,
+     60 px cover, left edge in line with the lyrics and the progress bar. */
+  padding: 23px calc(max(0px, (100vw - var(--deck-w, 380px)) / 2) + 26px) 10px;
+}
+.lyrics-now .row-art { width: 60px; height: 60px; border-radius: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3); overflow: hidden; }
+.lyrics-now .now-title { font-size: 17px; font-weight: 600; line-height: 1.3; }
+.lyrics-now .now-artist { font-size: 17px; font-weight: 500; line-height: 1.3; color: var(--paper-2); }
+
+body:not(.pad) .panel-sheet,
+body:not(.pad).kb-open .panel-sheet {
+  left: 0; right: 0; width: auto; margin: 0;
+  top: max(var(--safe-top), 36px); bottom: auto;
+  height: calc(var(--ctl-top, 62dvh) - max(var(--safe-top), 36px) - 4px);
+  touch-action: auto;
+}
+/* The keyboard covers the controls; the tab bar rides just above it and the search results
+   stop just above the tab bar. */
+body:not(.pad).kb-open .dock { bottom: calc(var(--kb, 0px) + 10px); }
+body:not(.pad).kb-open .panel-sheet { height: auto; bottom: calc(var(--kb, 0px) + var(--dock-h) + 18px); }
+body:not(.pad) .panel-scrim, body:not(.pad) #sheetGlass, body:not(.pad) .sheet-grabber { display: none; }
+body:not(.pad) .sheet-content { max-width: 520px; margin: 0 auto; }
+body:not(.pad) .tab-panel { padding: 4px 20px 18px; }
+/* The line being sung sits at the very top here, so only a thin fade at that edge. */
+body:not(.pad) .lyrics-panel {
+  /* The current line's text starts about 81 px down (app.js LYR.focus 72 + padding), so it is
+     fully shown; the passed line above it fades out towards the top edge. */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 52px, #000 84%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 52px, #000 84%, transparent 100%);
+}
+
+/* Five equal icon tabs: Playing, Lyrics, Up Next, Search, Output. */
+body:not(.pad) .tab-btn { flex: 1 1 0; }
+body:not(.pad) .tab-btn.wide { justify-content: center; padding: 0; order: 5; }
+body:not(.pad) .output-name { display: none; }
+body:not(.pad) .tab-btn[data-tab="now"] { order: 1; }
+body:not(.pad) .tab-btn[data-tab="lyrics"] { order: 2; }
+body:not(.pad) .tab-btn[data-tab="queue"] { order: 3; }
+body:not(.pad) .tab-btn[data-tab="search"] { order: 4; }
+body.pad .tab-btn[data-tab="now"] { display: none; }
+
+/* ---------- iPad: player on the left, one panel always open on the right ---------- */
+.tab-label { display: none; }
+
+body.pad {
+  --pane-w: clamp(400px, 44vw, 560px);
+  --pad-gap: 20px;
+  --pad-top: calc(var(--safe-top) + 20px);
+  --pad-bottom: calc(var(--safe-bottom) + 20px);
+}
+/* Home Screen mode draws the status bar over the page, and iPad reports no inset for it. */
+@media (display-mode: standalone) {
+  /* An iPad Home Screen window is taller than the page area by the height of the status
+     bar, which left a bare strip at the bottom. Fixed elements only stretch to the full
+     window once the document itself is taller than that page area, so make it so. */
+  html { min-height: calc(100% + env(safe-area-inset-top, 0px)); }
+  body.pad { --pad-top: calc(max(var(--safe-top), 24px) + 22px); }
+  html body.pad .player { --art: calc(min(calc(100vw - var(--pane-w) - 140px), calc(var(--app-h, var(--win-h, 100dvh)) - 370px), 680px) * 0.96); }
+}
+body.pad .app { justify-content: flex-start; }
+/* The keyboard shrinks the page on iPad. Hold the player at full height so the keyboard
+   covers it instead of squashing it; app.js sets --app-h only while the keyboard is up. */
+/* 100%, not 100dvh: see --win-h in app.js. */
+body.pad .app, body.pad .bg { bottom: auto; height: var(--app-h, 100%); }
+body.pad .player {
+  max-width: none;
+  width: calc(100% - var(--pane-w) - var(--pad-gap));
+  --volume-h: 0px;
+  --art: calc(min(calc(100vw - var(--pane-w) - 140px), calc(var(--app-h, var(--win-h, 100dvh)) - 330px), 680px) * 0.96);
+  padding: var(--pad-top) 0 var(--pad-bottom);
+}
+body.pad .stage { height: calc(var(--art) + 28px); }
+body.pad .art { border-radius: 28px; box-shadow: 0 30px 70px rgba(0, 0, 0, 0.4); }
+body.pad .deck { max-width: var(--art); margin-top: 18px; padding: 0; }
+body.pad .title { font-size: clamp(28px, 3.2vw, 36px); }
+body.pad .artist { font-size: 19px; }
+body.pad .transport { margin: 4px 0 0; }
+body.pad .tbtn { width: 56px; height: 56px; }
+body.pad .tbtn.skip svg { width: 36px; height: 36px; }
+body.pad .tbtn.side svg { width: 23px; height: 23px; }
+body.pad .tbtn.play { width: 76px; height: 76px; }
+body.pad .tbtn.play svg { width: 38px; height: 38px; }
+/* The volume row lives in the deck here instead of floating above the dock. */
+body.pad .volume-main { display: grid; position: static; max-width: none; margin: 8px 0 0; padding: 0; }
+
+body.pad .dock {
+  left: auto; right: var(--pad-gap); top: var(--pad-top); bottom: auto;
+  width: var(--pane-w); margin: 0;
+  transform-origin: 50% 0;
+}
+body.pad .tab-btn { flex: 1 1 0; gap: 8px; }
+body.pad .tab-btn.wide { flex: 1.5 1 0; justify-content: center; padding: 0 12px; order: 3; }
+body.pad .tab-btn[data-tab="queue"] { order: 1; }
+body.pad .tab-btn[data-tab="search"] { order: 2; }
+body.pad .tab-label { display: block; font-size: 14px; font-weight: 620; white-space: nowrap; }
+
+body.pad .panel-sheet,
+body.pad.kb-open .panel-sheet {
+  left: auto; right: var(--pad-gap); margin: 0;
+  top: calc(var(--pad-top) + var(--dock-h) + 12px);
+  bottom: calc(var(--pad-bottom) + var(--kb, 0px));
+  width: var(--pane-w); height: auto;
+}
+body.pad .panel-scrim, body.pad #sheetGlass, body.pad .sheet-grabber { display: none; }
+/* On the iPad every tab floats on the backdrop, with no card behind it. */
+body.pad .sheet-clip { border-radius: var(--r-surface); }
+body.pad .tab-panel { padding: 22px 24px calc(30px + var(--safe-bottom)); }
+
+/* ---------- the wide layout on a phone on its side (body.short, set in app.js) ---------- */
+body.pad.short {
+  --pane-w: min(48vw, 440px);
+  --pad-gap: 14px;
+  --pad-top: max(var(--safe-top), 10px);
+  --pad-bottom: calc(var(--safe-bottom) + 10px);
+}
+html body.pad.short .player {
+  --art: min(calc(100vw - var(--pane-w) - 90px), calc(var(--win-h, 100dvh) - 218px));
+  padding-left: env(safe-area-inset-left, 0px);
+  justify-content: center;
+}
+body.pad.short .stage { height: calc(var(--art) + 8px); }
+body.pad.short .art { border-radius: 16px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.36); }
+body.pad.short .deck { max-width: min(calc(var(--art) + 120px), 100%); margin-top: 10px; padding: 0 14px; }
+body.pad.short .title { font-size: 21px; }
+body.pad.short .artist { font-size: 15px; }
+body.pad.short .seek-wrap { margin-top: 6px; }
+body.pad.short .tbtn { width: 44px; height: 44px; }
+body.pad.short .tbtn.skip svg { width: 30px; height: 30px; }
+body.pad.short .tbtn.side svg { width: 20px; height: 20px; }
+body.pad.short .tbtn.play { width: 54px; height: 54px; }
+body.pad.short .tbtn.play svg { width: 27px; height: 27px; }
+/* The phone's volume keys set the PC volume. */
+body.pad.short .volume-main { display: none; }
+body.pad.short .dock { right: calc(var(--pad-gap) + env(safe-area-inset-right, 0px)); }
+/* Icons only: four labels do not fit in half a phone's width. */
+body.pad.short .tab-label, body.pad.short .output-name { display: none; }
+body.pad.short .tab-btn, body.pad.short .tab-btn.wide { flex: 1 1 0; justify-content: center; padding: 0; }
+body.pad.short .panel-sheet,
+body.pad.short.kb-open .panel-sheet { right: calc(var(--pad-gap) + env(safe-area-inset-right, 0px)); top: calc(var(--pad-top) + var(--dock-h) + 8px); }
+body.pad.short .tab-panel { padding: 12px 16px calc(16px + var(--safe-bottom)); }
+body.pad.short .lyrics-body { font-size: 28px; }
+body.pad.short .lyrics-body.plain { font-size: 24px; }
+
+/* ---------- the tall layout on an upright iPad (body.tablet, set in app.js) ---------- */
+body.tablet:not(.pad) {
+  --deck-w: min(calc(100vw - 48px), 900px);
+}
+body.tablet:not(.pad) .player {
+  max-width: none;
+  --art: min(calc(100vw - 96px), 760px, calc(var(--win-h, 100dvh) - 620px));
+  padding-top: calc(env(safe-area-inset-top, 0px) + 40px);
+  --deck-w: calc(var(--art) + 52px);
+  padding-bottom: calc(var(--dock-h) + var(--dock-bottom) + 50px);
+}
+body.tablet:not(.pad) .art { border-radius: 28px; box-shadow: 0 30px 70px rgba(0, 0, 0, 0.4); }
+body.tablet:not(.pad) .title { font-size: 32px; }
+body.tablet:not(.pad) .artist { font-size: 19px; }
+body.tablet:not(.pad) .deck > .transport { margin-top: 30px; }
+body.tablet:not(.pad) .tbtn { width: 56px; height: 56px; }
+body.tablet:not(.pad) .tbtn.skip svg { width: 36px; height: 36px; }
+body.tablet:not(.pad) .tbtn.side svg { width: 23px; height: 23px; }
+body.tablet:not(.pad) .tbtn.play { width: 76px; height: 76px; }
+body.tablet:not(.pad) .tbtn.play svg { width: 38px; height: 38px; }
+/* No volume keys for the PC on the iPad, so the slider stays (Playing tab only). */
+body.tablet:not(.pad) .volume-main { display: grid; position: static; margin-top: 26px; transition: opacity 200ms ease; }
+body.tablet.tab-other .volume-main { opacity: 0; pointer-events: none; }
+/* The volume slider is Playing-only: elsewhere the seek bar and buttons move down into its space. */
+body.tablet:not(.pad) { --vol-shift: 62px; }
+body.tablet.tab-other:not(.pad) .deck > .seek-wrap, body.tablet.tab-other:not(.pad) .deck > .transport { transform: translateY(var(--vol-shift)); }
+body.tablet:not(.pad) .sheet-content { max-width: none; }
+body.tablet:not(.pad) .lyrics-body { font-size: 40px; }
+body.tablet:not(.pad) .lyrics-body.plain { font-size: 31px; }
+/* The iPad Home Screen window: 100dvh can leave out the status bar (see --win-h in app.js). */
+html.ios body.tablet .app, html.ios body.tablet .bg { bottom: auto; height: var(--app-h, 100%); }
+
+/* ==== BEGIN shared lyrics component: am-lyrics copies everything to END (projects/am-lyrics/NOTE-lyrics-sync.md) ==== */
+/* ---------- lyrics ---------- */
+.lyrics-panel {
+  position: relative; padding-top: 0; padding-bottom: 0;
+  scrollbar-width: none;
+  /* app.js moves the lines itself when one opens or closes. */
+  overflow-anchor: none;
+  --ly-move: cubic-bezier(0.33, 0, 0.15, 1);
+  --ly-move-d: 620ms;
+  /* Lines fade at both edges, so the eye stays on the line being sung. */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, transparent 4%, #000 20%, #000 76%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, transparent 4%, #000 20%, #000 76%, transparent 100%);
+}
+.lyrics-panel::-webkit-scrollbar { display: none; }
+body.pad .lyrics-panel { padding-top: 0; padding-bottom: 0; }
+
+.lyrics-state {
+  position: absolute; inset: 0; padding: 24px;
+  display: grid; place-content: center; justify-items: center; gap: 8px; text-align: center;
+}
+.lyrics-state:empty { display: none; }
+.lyrics-state > * { animation: rowIn var(--sp-pop-d) var(--sp-pop) backwards; }
+.lyrics-state h3 { font-family: var(--font-display); font-size: 21px; font-weight: 680; letter-spacing: -0.01em; }
+.lyrics-state p { font-size: 14px; line-height: 1.45; color: var(--paper-2); max-width: 260px; }
+.lyrics-state .text-btn { color: var(--accent); }
+.ly-skel { display: grid; gap: 18px; width: min(72vw, 300px); justify-items: start; }
+.ly-skel i {
+  height: 24px; border-radius: 12px; background: rgba(244, 241, 236, 0.16);
+  animation: lySkel 1.3s ease-in-out infinite; animation-delay: calc(var(--i) * 120ms);
+}
+@keyframes lySkel { 0%, 100% { opacity: 0.35; transform: scaleX(0.96); } 50% { opacity: 1; transform: scaleX(1); } }
+
+.lyrics-body {
+  font-family: var(--font-display); font-size: 32px; font-weight: 720;
+  line-height: 1.2; letter-spacing: -0.012em;
+  overflow-wrap: anywhere;
+}
+body.pad .lyrics-body { font-size: 42px; }
+.lyrics-body:empty { display: none; }
+
+.ly-line { padding: 9px 0; animation: lyIn var(--sp-pop-d) var(--sp-pop) backwards; animation-delay: calc(min(var(--i, 0), 12) * 30ms); }
+@keyframes lyIn { from { opacity: 0; } }
+/* The blur is a soft shadow of see-through text, not a filter: filters on these lines left
+   stray coloured slivers on the iPad. */
+.ly-in {
+  transform-origin: 0 50%;
+  opacity: 0.3; transform: scale(0.94);
+  color: transparent;
+  text-shadow: 0 0 calc(var(--d, 3) * 1.15px) var(--paper);
+  transition: transform var(--ly-move-d) var(--ly-move), opacity var(--ly-move-d) var(--ly-move);
+}
+.ly-line.past .ly-in { opacity: 0.24; }
+/* A line that was just sung starts dimming from the shade it was sung at. The normal
+   opacity transition is switched off here: transitions outrank animations, so it would
+   start the fade from full brightness and flash the line. */
+.lyrics-body { --ly-dim-from: 1; }
+.lyrics-body.word { --ly-dim-from: 0.84; }
+.ly-line.past.was-on .ly-in { transition: transform var(--ly-move-d) var(--ly-move); animation: lyDim var(--ly-move-d) var(--ly-move); }
+@keyframes lyDim { from { opacity: var(--ly-dim-from); } }
+.ly-line.on .ly-in { opacity: 1; transform: scale(1); color: var(--paper); text-shadow: 0 0 0 transparent; }
+/* In word timing each letter sets its own shade the moment the line starts, so the line
+   itself must not also fade up: the two stacked made it dip darker for half a second. */
+.lyrics-body.word .ly-line.on .ly-in { transition: transform var(--ly-move-d) var(--ly-move); }
+/* The second singer of a duet sits on the right. */
+.ly-line.right { text-align: right; }
+.ly-line.right .ly-in { transform-origin: 100% 50%; }
+.lyrics-body.duet .ly-in { max-width: 88%; }
+.lyrics-body.duet .ly-line.right .ly-in { margin-left: auto; }
+/* While a finger is scrolling, everything is readable. */
+.lyrics-body.browsing .ly-in { color: var(--paper); text-shadow: 0 0 0 transparent; opacity: 0.6; }
+.lyrics-body.browsing .ly-line.on .ly-in { opacity: 1; }
+
+/* Pull-down-to-resync hint: takes no space, fades in with the pull. */
+.ly-pull {
+  position: sticky; top: 14px; z-index: 3; height: 0; overflow: visible;
+  text-align: center; font-size: 14px; font-weight: 600; line-height: 1;
+  color: var(--paper); opacity: 0; pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+.ly-pull.armed { text-shadow: 0 0 10px rgba(255, 255, 255, 0.6); }
+
+.ly-word { display: inline-block; white-space: nowrap; }
+.ly-syl { display: inline-block; }
+/* One box per letter. app.js sets each letter's brightness and size every frame: letters
+   near the point being sung swell, fading out over a few letters either side. */
+.ly-ch { position: relative; display: inline-block; transform-origin: 50% 80%; }
+.ly-line.on .ly-glyph { opacity: 0.34; }
+/* A soft mask reveals a second copy of the glyph from left to right. Keeping the
+   text in its own layer avoids Safari's transformed background-clip text glitch. */
+.ly-fill {
+  position: absolute; inset: 0; white-space: pre;
+  pointer-events: none; opacity: 0;
+}
+/* Only the character currently filling needs a mask. Full and unsung letters,
+   including all off-screen lines, need no individual mask surfaces. */
+.ly-ch.filling .ly-fill {
+  -webkit-mask-image: linear-gradient(to right, #000 var(--fill, -200%), transparent calc(var(--fill, -200%) + var(--soft, 200%)));
+  mask-image: linear-gradient(to right, #000 var(--fill, -200%), transparent calc(var(--fill, -200%) + var(--soft, 200%)));
+}
+.ly-line.on .ly-fill { opacity: var(--ink, 0); }
+/* The line being sung is redrawn every frame; its own layer keeps that from repainting
+   the blurred lines around it. */
+.ly-line.on .ly-in { will-change: transform, opacity; }
+
+/* The same line in Latin letters (romaji, pinyin, romanised Korean). */
+.ly-rom { font-size: 0.5em; font-weight: 620; letter-spacing: 0; line-height: 1.3; margin-top: 0.28em; }
+.lyrics-body.no-rom .ly-rom { display: none; }
+/* Pronunciation that arrives after the lyrics (app.js glides the lines apart). */
+.ly-rom.rom-in, .ly-bg-rom.rom-in { animation: lyRomIn 480ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+@keyframes lyRomIn { from { opacity: 0; transform: translateY(-0.7em); } }
+
+/* Background vocals: small, under the line they belong to. */
+.ly-bg { font-size: 0.58em; font-weight: 640; letter-spacing: 0; margin-top: 0.3em; opacity: 0.86; }
+/* Its romanised copy, under it and revealed with it. */
+.ly-bg.ly-bg-rom { font-size: 0.4em; font-weight: 600; line-height: 1.3; margin-top: 0.16em; }
+.lyrics-body.no-rom .ly-bg-rom { display: none; }
+.ly-bgs { display: flow-root; }
+/* In a timed song they take no room and stay hidden until their line starts. */
+.lyrics-body:not(.plain) .ly-bgs { transition: opacity 420ms ease; }
+.lyrics-body:not(.plain) .ly-line:not(.bg-open) .ly-bgs { height: 0; pointer-events: none; }
+.lyrics-body:not(.plain) .ly-line:not(.bg-show) .ly-bgs { opacity: 0; transition-duration: 260ms; }
+/* iPad: these are animated by app.js (tweenLook), never by the browser; see there for why. */
+html.ios .lyrics-body .ly-in, html.ios .lyrics-body .ly-bgs, html.ios .lyrics-body .ly-dots { transition: none !important; }
+html.ios .lyrics-body .ly-in, html.ios .lyrics-body .ly-dots-in { animation: none !important; }
+
+/* Three dots breathe through a long instrumental gap and fill as it runs out;
+   the row takes no room until the gap actually starts. */
+.ly-line.dots { height: 0; padding: 0; animation: none; }
+.ly-line.dots.on { height: auto; padding: 5px 0; }
+.ly-line.dots .ly-in { opacity: 1; text-shadow: none; transform: none; }
+.ly-dots { display: inline-block; transform-origin: 0 50%; transform: scale(0.3); opacity: 0; transition: transform var(--sp-pop-d) var(--sp-pop), opacity 220ms ease; }
+.ly-line.dots.on .ly-dots { transform: scale(1); opacity: 1; }
+.ly-dots-in { display: flex; gap: 0.26em; align-items: center; height: 0.8em; }
+.ly-line.dots.on .ly-dots-in { animation: lyBreathe 2.6s ease-in-out infinite; }
+.ly-dots i { width: 0.34em; height: 0.34em; border-radius: 50%; background: var(--paper); opacity: calc(0.25 + var(--o, 0) * 0.75); transform: scale(calc(0.82 + var(--o, 0) * 0.18)); }
+@keyframes lyBreathe { 0%, 100% { transform: scale(0.9); } 50% { transform: scale(1.08); } }
+
+/* Lyrics with no timing at all: plain readable text. */
+.lyrics-body.plain { font-size: 25px; font-weight: 640; line-height: 1.3; }
+body.pad .lyrics-body.plain { font-size: 31px; }
+.lyrics-body.plain .ly-line { padding: 5px 0; }
+.lyrics-body.plain .ly-in { opacity: 0.92; transform: none; color: var(--paper); text-shadow: none; }
+
+.ly-foot { margin-top: 30px; font-family: var(--font); font-size: 13px; font-weight: 500; line-height: 1.5; letter-spacing: 0; color: var(--paper-3); }
+.ly-sync { display: flex; align-items: center; gap: 8px; margin-top: 14px; color: var(--paper-2); }
+.ly-sync span { flex: 1; min-width: 0; }
+.ly-sync button {
+  height: 36px; padding: 0 14px; border-radius: 18px;
+  background: rgba(244, 241, 236, 0.1); color: var(--paper);
+  font-size: 13px; font-weight: 650;
+  transition: transform var(--sp-snappy-d) var(--sp-snappy), background 160ms ease;
+}
+.ly-sync button:active { transform: scale(0.9); background: rgba(244, 241, 236, 0.2); transition-duration: 90ms; }
+/* ==== END shared lyrics component ==== */
+body.pad .tab-btn[data-tab="lyrics"] { order: 2; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+
+/* ---------- embed: lyrics only, inside Apple Music's lyrics panel (?embed=lyrics) ---------- */
+html.embed, html.embed body { background: transparent; }
+/* A dark colour scheme makes the browser paint its own grey backdrop under a see-through page. */
+html.embed { color-scheme: normal; }
+html.embed .bg, html.embed .app, html.embed .dock, html.embed .lyrics-now,
+html.embed .panel-scrim, html.embed #sheetGlass, html.embed .conn-banner { display: none !important; }
+html.embed body:not(.pad) .panel-sheet { inset: 0; top: 0; height: 100%; }
+html.embed body:not(.pad) .sheet-content { max-width: none; }
+html.embed body:not(.pad) #tab-lyrics { padding-left: max(22px, 6vw); padding-right: max(22px, 6vw); }
+/* 28 px in the 358 px side panel, growing with width to about 74 px in the full-screen player. */
+html.embed body:not(.pad) .lyrics-body { font-size: clamp(28px, 6vw, 76px); }
+html.embed body:not(.pad) .lyrics-body.plain { font-size: clamp(24px, 5.2vw, 64px); }
+/* More air between lines, growing with the text (Apple's full-screen player spaces them wide). */
+html.embed .ly-line { padding: 0.3em 0; }
+html.embed body:not(.pad) .lyrics-panel {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14%, #000 80%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 14%, #000 80%, transparent 100%);
+}
+/* No panel surfaces at all: Apple's own background shows through. */
+html.embed .panel-sheet, html.embed .sheet-clip, html.embed .sheet-content, html.embed .tab-panel {
+  background: transparent !important; box-shadow: none !important; border-radius: 0 !important;
+  backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+}

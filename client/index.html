@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" id="viewportMeta" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<script>
+  // On an iPad-sized screen the keyboard must not resize the page: only the side panel
+  // moves out of its way (app.js lifts it with --kb), so the player and backdrop never reflow.
+  if (Math.min(screen.width, screen.height) >= 744) {
+    document.getElementById("viewportMeta").content = "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual";
+  }
+</script>
+<meta name="theme-color" content="#0b0a0d">
+<meta name="description" content="Control Apple Music on your Windows PC from your phone or iPad.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Remote">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Remote</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css?v=20261216t3">
+<link rel="manifest" href="manifest.webmanifest">
+</head>
+<body>
+<div class="bg" aria-hidden="true">
+  <canvas id="bgCanvas" class="bg-canvas"></canvas>
+</div>
+
+<div id="connBanner" class="conn-banner" role="status" aria-live="polite" hidden>Reconnecting to your PC</div>
+
+<main class="app" id="app">
+  <section class="player">
+    <div class="stage" id="stage">
+      <div class="art" id="artWrap">
+        <div class="art-empty" id="artEmpty"><span data-icon="note"></span></div>
+        <img id="art" alt="" hidden>
+      </div>
+    </div>
+
+    <div class="deck">
+      <div class="meta">
+        <div class="meta-copy">
+          <h1 class="title" id="title">Nothing playing</h1>
+          <p class="artist" id="artist">Open Apple Music to begin</p>
+        </div>
+      </div>
+      <button id="openMusic" class="meta-cta" type="button" hidden>Open Apple Music</button>
+
+      <div class="seek-wrap">
+        <div class="slider" id="seekSlider">
+          <div class="rail"><div class="fill"></div></div>
+          <canvas class="thumb-glass" aria-hidden="true"></canvas>
+          <div class="thumb"></div>
+          <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Seek">
+        </div>
+        <div class="times"><span id="pos">0:00</span><span id="dur">0:00</span></div>
+      </div>
+
+      <div class="transport">
+        <button id="shuffleBtn" class="tbtn side" type="button" aria-label="Shuffle" aria-pressed="false"><span data-icon="shuffle"></span></button>
+        <button id="prev" class="tbtn skip" type="button" aria-label="Previous"><span data-icon="prev"></span></button>
+        <button id="play" class="tbtn play" type="button" aria-label="Play">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path id="playL"/><path id="playR"/></svg>
+        </button>
+        <button id="next" class="tbtn skip" type="button" aria-label="Next"><span data-icon="next"></span></button>
+        <button id="repeatBtn" class="tbtn side" type="button" aria-label="Repeat off" data-mode="Off"><span data-icon="repeat"></span><i class="repeat-one">1</i></button>
+      </div>
+
+      <div class="volume-main">
+        <span class="vol-icon" data-icon="speakerLow"></span>
+        <div class="slider slim" id="volMainSlider">
+          <div class="rail"><div class="fill"></div></div>
+          <canvas class="thumb-glass" aria-hidden="true"></canvas>
+          <div class="thumb"></div>
+          <input id="volMain" type="range" min="0" max="100" value="50" aria-label="PC volume">
+        </div>
+        <span class="vol-icon" data-icon="speaker"></span>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="panelScrim" class="panel-scrim" hidden></div>
+<div id="panelSheet" class="panel-sheet" role="dialog" aria-label="Remote panel" hidden>
+  <canvas id="sheetGlass" class="surface-glass" aria-hidden="true"></canvas>
+  <div class="sheet-clip" id="sheetClip">
+    <div class="sheet-content" id="sheetContent">
+      <div class="sheet-grabber"></div>
+      <div id="lyricsNowRow" class="now-row lyrics-now" hidden></div>
+
+      <section id="tab-queue" class="tab-panel">
+        <h2 class="sheet-title">Up Next</h2>
+        <div id="nowPlayingRow" class="now-row" hidden></div>
+        <button id="shufflePlaylist" class="line-btn" type="button">
+          <span data-icon="shuffle"></span><span>Shuffle my playlist</span>
+        </button>
+        <div class="panel-head">
+          <span class="lbl" id="queueHint" role="status" aria-live="polite">Reading the queue</span>
+          <button id="refreshQueue" class="text-btn" type="button">Refresh</button>
+        </div>
+        <div id="appleQueue" class="list"></div>
+        <div id="localQueueWrap" class="local-queue" hidden>
+          <div class="panel-head">
+            <span class="lbl">Saved in this app</span>
+            <button id="clearLocal" class="text-btn" type="button">Clear</button>
+          </div>
+          <div id="localQueue" class="list"></div>
+        </div>
+      </section>
+
+      <section id="tab-search" class="tab-panel">
+        <div class="search-box">
+          <span data-icon="search"></span>
+          <input id="searchInput" type="search" placeholder="Songs, artists, albums" autocomplete="off" spellcheck="true" autocapitalize="sentences" autocorrect="on" enterkeyhint="search" aria-label="Search songs, artists, albums">
+          <button id="searchClear" class="clear-btn" type="button" aria-label="Clear search" hidden><span data-icon="close"></span></button>
+        </div>
+        <div id="searchSuggest" class="suggest-chips" hidden></div>
+        <p id="searchHint" class="hint" role="status" aria-live="polite"></p>
+        <div id="searchResults" class="list"></div>
+      </section>
+
+      <section id="tab-lyrics" class="tab-panel lyrics-panel">
+        <div id="lyricsState" class="lyrics-state" role="status" aria-live="polite"></div>
+        <div id="lyricsBody" class="lyrics-body"></div>
+      </section>
+
+      <section id="tab-devices" class="tab-panel">
+        <h2 class="sheet-title">Output</h2>
+        <div class="vol-row">
+          <span class="vol-name">Music</span>
+          <div class="slider slim" id="volAppSlider">
+            <div class="rail"><div class="fill"></div></div>
+            <canvas class="thumb-glass" aria-hidden="true"></canvas>
+            <div class="thumb"></div>
+            <input id="volApp" type="range" min="0" max="100" value="100" aria-label="Music volume">
+          </div>
+          <span class="vol-value" id="volAppValue">100</span>
+        </div>
+        <div class="vol-row">
+          <span class="vol-name">PC</span>
+          <div class="slider slim" id="volSysSlider">
+            <div class="rail"><div class="fill"></div></div>
+            <canvas class="thumb-glass" aria-hidden="true"></canvas>
+            <div class="thumb"></div>
+            <input id="volSys" type="range" min="0" max="100" value="50" aria-label="PC volume">
+          </div>
+          <span class="vol-value" id="volSysValue">50</span>
+        </div>
+        <div id="deviceList" class="list device-list"></div>
+        <div class="device-actions">
+          <button id="awakeBtn" class="line-btn toggle" type="button" aria-pressed="false" hidden><span data-icon="devices"></span><span>Keep screen on</span><i class="switch" aria-hidden="true"></i></button>
+          <button id="sysMute" class="line-btn" type="button" aria-pressed="false"><span data-icon="mute"></span><span id="muteLabel">Mute PC</span></button>
+          <button id="openApp" class="line-btn" type="button"><span data-icon="note"></span><span>Open Apple Music</span></button>
+          <button id="lockBtn" class="line-btn toggle" type="button" aria-pressed="false" hidden><span data-icon="headphones"></span><span>Lock screen player</span><i class="switch" aria-hidden="true"></i></button>
+        </div>
+        <div class="device-actions">
+          <button id="romanBtn" class="line-btn toggle" type="button" aria-pressed="true"><span data-icon="lyrics"></span><span>Romanised lyrics</span><i class="switch" aria-hidden="true"></i></button>
+          <button id="cleanBtn" class="line-btn toggle" type="button" aria-pressed="false"><span data-icon="lyrics"></span><span>Hide explicit words</span><i class="switch" aria-hidden="true"></i></button>
+          <button id="blurBtn" class="line-btn toggle" type="button" aria-pressed="true"><span data-icon="note"></span><span>Motion blur</span><i class="switch" aria-hidden="true"></i></button>
+        </div>
+        <div class="device-actions">
+          <button id="forgetBtn" class="line-btn danger" type="button"><span data-icon="close"></span><span id="forgetLabel">Forget this PC</span></button>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<nav class="dock" id="dock" aria-label="Sections">
+  <canvas id="tabGlass" class="surface-glass" aria-hidden="true"></canvas>
+  <button class="tab-btn" data-tab="now" type="button" aria-label="Now playing" aria-expanded="false">
+    <span class="tab-icon" data-icon="note"></span>
+    <span class="tab-label">Playing</span>
+  </button>
+  <button class="tab-btn wide" id="outputBtn" data-tab="devices" type="button" aria-label="Output" aria-controls="tab-devices" aria-expanded="false">
+    <span class="tab-icon" id="outputIcon" data-icon="speakerBox"></span>
+    <span class="output-name" id="outputName">Speakers</span>
+  </button>
+  <button class="tab-btn" data-tab="search" type="button" aria-label="Search" aria-controls="tab-search" aria-expanded="false">
+    <span class="tab-icon" data-icon="search"></span>
+    <span class="tab-label">Search</span>
+  </button>
+  <button class="tab-btn" data-tab="lyrics" type="button" aria-label="Lyrics" aria-controls="tab-lyrics" aria-expanded="false">
+    <span class="tab-icon" data-icon="lyrics"></span>
+    <span class="tab-label">Lyrics</span>
+  </button>
+  <button class="tab-btn" data-tab="queue" type="button" aria-label="Up next" aria-controls="tab-queue" aria-expanded="false">
+    <span class="tab-icon" data-icon="queue"></span>
+    <span class="tab-label">Up Next</span>
+  </button>
+</nav>
+
+<div id="connectSheet" class="sheet" hidden>
+  <div class="sheet-scrim"></div>
+  <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="connectTitle">
+    <div class="sheet-head">
+      <h2 id="connectTitle" class="sheet-title">Connect to your PC</h2>
+      <button id="connectClose" class="icon-btn" type="button" aria-label="Close"><span data-icon="close"></span></button>
+    </div>
+    <p class="hint">Right-click the tray icon on your PC and choose Show QR code, or enter the address shown there.</p>
+    <label class="field">
+      <span class="lbl">Address</span>
+      <input id="hostInput" type="text" inputmode="url" placeholder="192.168.1.20:8787" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off">
+    </label>
+    <label class="field">
+      <span class="lbl">Pairing code</span>
+      <input id="codeInput" type="text" inputmode="numeric" maxlength="6" placeholder="6 digits" autocomplete="one-time-code" autocapitalize="none" autocorrect="off">
+    </label>
+    <button id="discoverBtn" class="line-btn" type="button" hidden><span data-icon="search"></span><span id="discoverLabel">Find my PC</span></button>
+    <button id="connectBtn" class="go-btn" type="button">Connect</button>
+    <p id="connectError" class="error" role="alert" hidden></p>
+  </div>
+</div>
+
+<div id="menuBackdrop" class="backdrop" hidden></div>
+<div id="menu" class="menu" hidden>
+  <canvas id="menuGlass" class="surface-glass" aria-hidden="true"></canvas>
+  <div class="menu-pill" id="menuPill" hidden></div>
+  <div class="menu-list" id="menuList" role="menu"></div>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+
+<script src="app.js?v=20261218a7"></script>
+</body>
+</html>
