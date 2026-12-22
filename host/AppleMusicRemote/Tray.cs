@@ -67,7 +67,9 @@ public sealed class TrayApp : ApplicationContext
         devices.DropDownOpening += (_, _) =>
         {
             devices.DropDownItems.Clear();
-            foreach (var (id, name) in _server.PairedDevices())
+            var paired = _server.PairedDevices();
+            if (paired.Count == 0) devices.DropDownItems.Add(new ToolStripMenuItem("(no paired devices)") { Enabled = false });
+            foreach (var (id, name) in paired)
                 devices.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, _) => RemoveDevice(id, name)));
         };
         menu.Items.Add(devices);
@@ -283,6 +285,8 @@ public sealed class TrayApp : ApplicationContext
     {
         _timer.Stop();
         _icon.Visible = false;
+        try { File.WriteAllText(Config.ExitedFlag, ""); }
+        catch (Exception ex) { Log.Warn("could not leave the exit note, so the watchdog will start the host again: " + ex.Message); }
         // Program.Main stops the server once the tray loop ends.
         ExitThread();
     }

@@ -2,6 +2,10 @@
 
 Say 'Apple Music Remote: needs .NET 10'
 Need-DotNetDesktop 10
+# The host is also a small web server, and that part of .NET is a separate install.
+Need 'Microsoft.DotNet.AspNetCore.10' {
+    try { [bool]((& dotnet --list-runtimes 2>$null) -match 'Microsoft\.AspNetCore\.App 10\.') } catch { $false }
+}
 $exe = Join-Path $Here 'host\AppleMusicRemote\bin\Release\net10.0-windows10.0.19041.0\AppleMusicRemote.exe'
 New-Shortcut 'Apple Music Remote' $exe
 Say 'Watchdog (restarts the host if it stops)'

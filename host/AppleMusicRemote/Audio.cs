@@ -90,8 +90,12 @@ public sealed class AudioService : IDisposable
     private double _lastVolume;
     private bool _lastMute;
 
-    public AudioService()
+    // Config "Outputs": part of an output's name -> its kind. Empty lists every output.
+    private readonly Dictionary<string, string> _only;
+
+    public AudioService(Dictionary<string, string>? only = null)
     {
+        _only = only ?? new();
         _watcher = new DeviceWatcher(kind =>
         {
             switch (kind)
@@ -156,24 +160,23 @@ public sealed class AudioService : IDisposable
             LastError = ex.Message;
             Log.Warn("audio enumerate failed: " + ex.Message);
         }
-        // The user only switches between these two, so the remotes list nothing else
-        // (Steam Streaming, VB-Audio cables and the like). If neither is plugged in,
-        // fall back to the full list rather than showing an empty one.
+        // With "Outputs" set, the remotes list only those (no virtual cables and the like).
+        // If none of them is plugged in, show the full list rather than an empty one.
         var mine = new List<DeviceDto>();
         foreach (var d in result)
         {
-            if (OwnOutputKind(d.Name) is not { } kind) continue;
-            d.Kind = kind;
+            if (ChosenKind(d.Name) is not { } kind) continue;
+            if (kind.Length > 0) d.Kind = kind;
             mine.Add(d);
         }
         if (mine.Count > 0) result = mine;
         return result.OrderByDescending(d => d.IsDefault).ThenBy(d => d.Name).ToList();
     }
 
-    private static string? OwnOutputKind(string name)
+    private string? ChosenKind(string name)
     {
-        if (name.Contains("JadeAudio JA11", StringComparison.OrdinalIgnoreCase)) return "headphones";
-        if (name.Contains("Realtek USB Audio", StringComparison.OrdinalIgnoreCase)) return "speaker";
+        foreach (var (part, kind) in _only)
+            if (part.Length > 0 && name.Contains(part, StringComparison.OrdinalIgnoreCase)) return kind ?? "";
         return null;
     }
 

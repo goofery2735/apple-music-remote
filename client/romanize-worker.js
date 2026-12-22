@@ -141,12 +141,21 @@ function koreanSegments(text) {
   });
 }
 
+// Cantonese is written in Chinese characters but read differently, so pinyin would be wrong.
+// Told by the lyrics' language, or by characters only written Cantonese uses. A Cantonese song
+// written in standard Chinese with no language given cannot be told apart.
+const cantoneseOnly = /[嘅咗唔冇嘢喺哋佢啲嚟咁嗰噉攞嘥瞓]/gu;
+function isCantonese(text, hint) {
+  return /^(yue|zh-(hant-)?hk)\b/i.test(hint) || new Set(text.match(cantoneseOnly)).size >= 2;
+}
+
 self.onmessage = async ({ data }) => {
   const { id, lines, language: hint } = data;
   latestRequest = id;
   try {
     const combined = lines.map(line => line.text || line.words?.map(word => word.x).join("") || "").join("\n");
     const japanese = /^ja\b/i.test(hint || "") || kana.test(combined);
+    const cantonese = !japanese && isCantonese(combined, hint || "");
     const results = [];
     for (let index = 0; index < lines.length; index++) {
       if (id !== latestRequest) return;
@@ -156,7 +165,7 @@ self.onmessage = async ({ data }) => {
       let segments, language;
       if (hangul.test(source.text)) { language = "ko"; segments = koreanSegments(source.text); }
       else if (kana.test(source.text) || (japanese && han.test(source.text))) { language = "ja"; segments = await japaneseSegments(source.text); }
-      else if (han.test(source.text) && !/^yue\b/i.test(hint || "")) { language = "zh"; segments = chineseSegments(source.text); }
+      else if (han.test(source.text) && !cantonese) { language = "zh"; segments = chineseSegments(source.text); }
       else continue;
       const rom = alignedLine(line, source, segments, language);
       if (rom) results.push({ index, rom });

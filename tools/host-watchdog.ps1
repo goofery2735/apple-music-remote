@@ -21,6 +21,8 @@ function Start-Host {
 
 $running = Get-Process AppleMusicRemote -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $running) {
+    # Tray > Exit leaves this note, and starting the host again removes it.
+    if (Test-Path (Join-Path $env:LOCALAPPDATA 'AppleMusicRemote\exited-by-user')) { exit 0 }
     Note "host not running, starting it"
     Start-Host
     Remove-Item $failFile -ErrorAction SilentlyContinue

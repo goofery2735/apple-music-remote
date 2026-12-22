@@ -623,7 +623,9 @@ public sealed class SmtcService
         await _refreshGate.WaitAsync();
         try
         {
+            await OnPoolThread();
             _manager ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            await OnPoolThread();
             var sessions = _manager.GetSessions();
             _session = sessions.FirstOrDefault(s =>
                 s.SourceAppUserModelId?.Contains("AppleMusic", StringComparison.OrdinalIgnoreCase) == true);
@@ -650,10 +652,12 @@ public sealed class SmtcService
                 _propsDirty = false;
                 _propsAt = propsTick;
                 props = await _session.TryGetMediaPropertiesAsync();
+                await OnPoolThread();
             }
             var playback = _session.GetPlaybackInfo();
             var timeline = _session.GetTimelineProperties();
 
+            _refreshFailures = 0;
             Connected = true;
             Status = playback.PlaybackStatus.ToString();
             SetPlaybackRate(_labsRate.Read(playback.PlaybackRate ?? 1), DateTimeOffset.Now);
@@ -714,7 +718,7 @@ public sealed class SmtcService
                     // Serving that made the remote show the wrong cover. Leave it empty (the server
                     // then uses the store cover) and let SettleArtworkAsync wait for the real one;
                     // a same-album song keeps it later.
-                    var first = await ReadThumbnailAsync(props.Thumbnail);
+                    var first = await ReadThumbnailAsync(props);
                     Artwork = stale.Any(c => SameBytes(first, c)) ? null : first;
                     _ = SettleArtworkAsync(TrackVersion, key, stale);
                 }
@@ -726,7 +730,11 @@ public sealed class SmtcService
         }
         catch (Exception ex)
         {
-            Log.WarnEvery("smtc.refresh", "media session refresh failed: " + ex.Message);
+            Log.WarnEvery("smtc.refresh", $"media session refresh failed: {Describe(ex)}");
+            // Windows trips now and then, mostly right as a song changes. Keep what is known and
+            // read everything again on the next check; only several failures in a row mean it is gone.
+            _propsDirty = true;
+            if (++_refreshFailures < 3) return;
             Connected = false;
             Playing = false;
             Status = "Closed";
@@ -736,6 +744,17 @@ public sealed class SmtcService
             _refreshGate.Release();
         }
     }
+
+    private int _refreshFailures;
+
+    // Reading a cover (or any other Windows media call) can carry on afterwards on a thread
+    // where Windows refuses the session: RPC_E_WRONG_THREAD, 0x8001010E. That made the check
+    // right after a song change fail. Moving to a pool thread first avoids it.
+    private static System.Runtime.CompilerServices.ConfiguredTaskAwaitable OnPoolThread() =>
+        Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+
+    // Windows' media errors often have no text, so the type and code are what identify them.
+    private static string Describe(Exception ex) => $"{ex.GetType().Name} 0x{ex.HResult:X8} {ex.Message}".TrimEnd();
 
     // When a song ends on its own, Windows announces the new title before the new cover is ready,
     // so the first read can be empty or still the last song's cover. Look again for a few seconds.
@@ -753,11 +772,13 @@ public sealed class SmtcService
                 await _refreshGate.WaitAsync();
                 try
                 {
+                    await OnPoolThread();
                     if (TrackVersion != version || _session is null) return;
                     var props = await _session.TryGetMediaPropertiesAsync();
+                    await OnPoolThread();
                     if (props is null) continue;
                     if ($"{props.Title}\u001f{props.Artist}\u001f{props.AlbumTitle}" != key) return;
-                    var fresh = await ReadThumbnailAsync(props.Thumbnail);
+                    var fresh = await ReadThumbnailAsync(props);
                     if (fresh is not { Length: > 0 }) continue;
                     var current = Artwork;
                     if (previous.Any(c => SameBytes(fresh, c)))
@@ -792,11 +813,13 @@ public sealed class SmtcService
     private static bool SameBytes(byte[]? a, byte[]? b) =>
         a is { Length: > 0 } && b is { Length: > 0 } && a.AsSpan().SequenceEqual(b);
 
-    private static async Task<byte[]?> ReadThumbnailAsync(IRandomAccessStreamReference? reference)
+    private static async Task<byte[]?> ReadThumbnailAsync(GlobalSystemMediaTransportControlsSessionMediaProperties props)
     {
-        if (reference is null) return null;
         try
         {
+            // Asking for the cover can itself fail while a song is changing, so it belongs in here.
+            var reference = props.Thumbnail;
+            if (reference is null) return null;
             using var stream = await reference.OpenReadAsync();
             var size = stream.Size;
             if (size == 0 || size > 8 * 1024 * 1024) return null;
@@ -806,8 +829,9 @@ public sealed class SmtcService
             reader.ReadBytes(bytes);
             return IsPlaceholder(bytes) ? null : bytes;
         }
-        catch
+        catch (Exception ex)
         {
+            Log.WarnEvery("smtc.thumbnail", "cover not ready: " + Describe(ex));
             return null;
         }
     }
@@ -830,6 +854,7 @@ public sealed class SmtcService
         try
         {
             if (_session is null) await RefreshAsync();
+            await OnPoolThread();
             if (_session is null) return false;
             return await action(_session);
         }

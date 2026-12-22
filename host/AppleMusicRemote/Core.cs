@@ -249,6 +249,12 @@ public sealed class Config
     public string Token { get; set; } = "";
     // One key per device paired since, so one device can be removed without the others.
     public List<PairedDevice> Devices { get; set; } = new();
+    // Whether devices from before per-device keys may still use Token. A config saved before
+    // this setting existed has no value here, which counts as yes.
+    public bool? OlderDevices { get; set; }
+    // The only outputs the remotes list: part of the name -> "headphones", "speaker",
+    // "display", "bluetooth" or "" (guess). Empty lists every output.
+    public Dictionary<string, string> Outputs { get; set; } = new();
     // Signs the network beacon, so a remote only follows a PC that really is this one.
     // Paired devices learn it over their authorised connection.
     public string BeaconKey { get; set; } = "";
@@ -317,6 +323,9 @@ public sealed class Config
     public static string Dir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AppleMusicRemote");
 
+    // Left behind by tray > Exit, so the watchdog does not start the host again. Any start removes it.
+    public static string ExitedFlag => Path.Combine(Dir, "exited-by-user");
+
     private static string FilePath => Path.Combine(Dir, "config.json");
     private static string BackupPath => FilePath + ".bak";
     // The tray and the pairing endpoint both save, from different threads.
@@ -337,6 +346,8 @@ public sealed class Config
                     if (path == BackupPath) Log.Warn("config.json was unreadable; restored the backup copy");
                     if (string.IsNullOrWhiteSpace(cfg.PairCode)) cfg.PairCode = NewCode();
                     if (string.IsNullOrWhiteSpace(cfg.Country)) cfg.Country = DefaultCountry();
+                    cfg.OlderDevices ??= true;
+                    cfg.Outputs ??= new();
                     if (string.IsNullOrWhiteSpace(cfg.BeaconKey)) { cfg.BeaconKey = NewKey(); cfg.Save(); }
                     if (path == BackupPath) cfg.Save();
                     return cfg;
@@ -364,6 +375,7 @@ public sealed class Config
         var fresh = new Config
         {
             Token = NewKey(),
+            OlderDevices = false,
             BeaconKey = NewKey(),
             PairCode = NewCode(),
             Country = DefaultCountry(),

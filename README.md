@@ -13,7 +13,7 @@ A Spotify-Connect-style remote for the Microsoft Store **Apple Music** app on Wi
 
 [**Download apple-music-remote.zip**](https://github.com/goofery2735/apple-music-remote/releases/latest/download/apple-music-remote.zip), unzip it, then double-click **SETUP.bat**. It installs anything that's missing (it may ask for admin once), adds the shortcuts and starts the app. Running it again is safe, because it skips whatever is already done.
 
-There's nothing to install first. SETUP installs .NET 10, adds a desktop shortcut, and adds a background task that restarts the host if it ever stops. When Windows Firewall asks, allow it on private networks. Then pair a device:
+There's nothing to install first. SETUP installs .NET 10 (the Desktop and ASP.NET Core runtimes), adds a desktop shortcut, and adds a background task that restarts the host if it ever stops. When Windows Firewall asks, allow it on private networks. Then pair a device:
 
 - **Android:** on the phone, [**download apple-music-remote.apk**](https://github.com/goofery2735/apple-music-remote/releases/latest/download/apple-music-remote.apk) and open it to install (allow installs from your browser if Android asks). Then open the app and tap **Find my PC** or scan the QR code from the tray icon.
 - **iPad, iPhone or any browser:** open the address shown in the tray icon's menu, enter the pairing code, and on iOS use Share > **Add to Home Screen**.
@@ -51,7 +51,7 @@ If the automation fails, the track is kept in the app's local queue and the phon
 ## Requirements
 
 - Windows 10 or 11 with the Microsoft Store Apple Music app
-- .NET 10 Desktop Runtime (SETUP installs it). The repo ships a ready-made host; you only need the .NET 10 SDK if you change the code and rebuild it (`dotnet build -c Release` in `host\AppleMusicRemote`)
+- .NET 10 Desktop Runtime and ASP.NET Core Runtime (SETUP installs both). The repo ships a ready-made host; you only need the .NET 10 SDK if you change the code and rebuild it (`dotnet build -c Release` in `host\AppleMusicRemote`)
 - Android 8 or newer for the APK
 - Both devices on the same Wi-Fi/LAN
 - Windows Firewall allowing the host on private networks (the app prompts on first run; choose Allow)
@@ -106,13 +106,20 @@ On screens at least 640px wide and wider than they are tall, the layout switches
 
 ## Settings
 
-Edit `%LOCALAPPDATA%\AppleMusicRemote\config.json` while the host is stopped (tray > Exit), then start it again:
+Edit `%LOCALAPPDATA%\AppleMusicRemote\config.json` while the host is stopped (tray > Exit), then start it again from the desktop shortcut. After Exit it stays closed until you do that, or until Windows starts it if **Start with Windows** is on:
 
 - `QuickPlaylist`: the playlist the remote's shuffle button starts, by its name in your library. Empty means the button tells you to set one.
+- `Outputs`: which playback devices the remote lists. Empty (`{}`) lists them all. To list only some, put part of each name and what it is (`headphones`, `speaker`, `display`, `bluetooth`, or empty to guess), for example `{ "USB Audio": "speaker", "AirPods": "headphones" }`.
 - `TrayMondPath`: optional path to `Traymond2.exe` (a tray minimiser) used to hide Apple Music's window. Empty means use a running Traymond2 if there is one.
 - `Port` (default `8787`) and `BeaconPort` (default `8788`). The watchdog reads `Port` too.
 
 **Optional speed modes.** If the separate *Apple Music Labs* add-on is loaded into Apple Music, the remote notices its "nightcore" (1.25x) or "daycore" (0.85x) mode and keeps the lyrics in time. Without it nothing changes.
+
+## Uninstall
+
+Double-click **UNINSTALL.bat**. It closes the host and removes the background task, the startup entry and the desktop shortcut. After that you can delete the folder.
+
+Your settings and paired devices stay in `%LOCALAPPDATA%\AppleMusicRemote`. Delete that folder too if you want them gone. .NET stays installed, because other programs may use it.
 
 ## Limitations
 

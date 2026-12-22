@@ -45,7 +45,7 @@ internal static class Program
 
         var config = Config.Load();
         var smtc = new SmtcService();
-        var audio = new AudioService();
+        var audio = new AudioService(config.Outputs);
         var uia = new UiaService();
         uia.TrayMondPath = config.TrayMondPath;
         var catalog = new CatalogService(config);
@@ -56,6 +56,9 @@ internal static class Program
             RunProbe(smtc, audio, uia, catalog).GetAwaiter().GetResult();
             return;
         }
+
+        try { File.Delete(Config.ExitedFlag); }
+        catch (Exception ex) { Log.Warn("could not remove the exit note: " + ex.Message); }
 
         var server = new RemoteServer(config, smtc, audio, uia, catalog, queue);
         try

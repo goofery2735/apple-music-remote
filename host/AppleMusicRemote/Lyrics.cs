@@ -674,8 +674,8 @@ public sealed class LyricsService
         return dto;
     }
 
-    // Raise when a matching fix makes saved lrc.red answers doubtful.
-    private const int MatcherVersion = 2;
+    // Raise when a matching fix makes saved answers doubtful.
+    private const int MatcherVersion = 3;
 
     private static LyricsDto? ReadDisk(string key)
     {
@@ -688,8 +688,8 @@ public sealed class LyricsService
             // Word-timed lyrics are final. Anything less is looked up again after a week,
             // in case a better version has appeared.
             if (dto.Timing != LyricsTiming.Word && DateTime.UtcNow - dto.SavedAt > TimeSpan.FromDays(7)) return null;
-            // Older versions could save a song with its neighbour's lyrics: look those up again.
-            if (dto.Source?.Contains("lrc.red") == true && dto.Matcher != MatcherVersion) return null;
+            // Older versions could save another song's lyrics, from any source: look those up again.
+            if (dto.Matcher != MatcherVersion) return null;
             return FixLiteralBreaks(dto);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { Log.WarnEvery("lyrics.disk." + key, $"lyrics cache read failed for {key}: {ex.Message}"); return null; }
@@ -869,7 +869,7 @@ public sealed class LyricsService
     // "Song (feat. Someone) [Remastered]" -> "Song": other catalogues word these extras differently.
     private static string BaseTitle(string title)
     {
-        var s = Regex.Replace(title, @"\s*[\(\[][^\)\]]*(feat|ft\.|with |remaster|version|edit|explicit|clean|bonus|deluxe)[^\)\]]*[\)\]]", "", RegexOptions.IgnoreCase);
+        var s = Regex.Replace(title, @"\s*[\(\[][^\)\]]*\b(?:feat|featuring|ft|with|remaster(?:ed)?|version|ver|edit|explicit|clean|bonus|deluxe)\b[^\)\]]*[\)\]]", "", RegexOptions.IgnoreCase);
         s = Regex.Replace(s, @"\s+[\(\[]?(feat\.?|ft\.)\s.*$", "", RegexOptions.IgnoreCase);
         return s.Trim().Length > 0 ? s.Trim() : title;
     }
@@ -902,6 +902,45 @@ public sealed class LyricsService
     // A different cut of the same song (live, acoustic, extended) has different timing.
     private static bool DurationMatches(double want, double got) =>
         want <= 0 || got <= 0 || Math.Abs(want - got) <= 3.5;
+
+    // What the extras in a title say about the recording: "Song (Acoustic Version)" -> acoustic.
+    private static readonly string[] Cuts = ["live", "acoustic", "unplugged", "remix", "instrumental", "karaoke", "demo", "extended",
+        "sped up", "slowed", "nightcore", "piano", "orchestral", "stripped", "radio edit", "taylor's version"];
+    private static readonly string[] Languages = ["japanese", "korean", "english", "chinese", "mandarin", "cantonese", "spanish",
+        "french", "german", "italian", "portuguese"];
+
+    private static string Extras(string title, string[] words)
+    {
+        var parts = string.Join(" | ", Regex.Matches(title.ToLowerInvariant().Replace('\u2019', '\''), @"[(\[]([^)\]]*)[)\]]|\s-\s(.*)$")
+            .Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value));
+        return string.Join(",", words.Where(word => Regex.IsMatch(parts, $@"\b{Regex.Escape(word)}\b")));
+    }
+
+    // "Song (Japanese Version)" and "Song" have different words, not just different timing.
+    private static bool SameLanguage(string want, string got) => Extras(want, Languages) == Extras(got, Languages);
+
+    // True when the timing cannot be trusted: the lengths are far apart, or the titles name
+    // different recordings and the lengths do not say otherwise.
+    private static bool OtherCut(string wantTitle, double wantLength, string gotTitle, double gotLength)
+    {
+        var known = wantLength > 0 && gotLength > 0;
+        if (known && DurationMatches(wantLength, gotLength)) return false;
+        return Extras(wantTitle, Cuts) != Extras(gotTitle, Cuts) || (known && Math.Abs(wantLength - gotLength) > 12);
+    }
+
+    // The words of another recording of the song are still right; its timing is not.
+    private static LyricsDto Untime(LyricsDto dto)
+    {
+        if (dto.Timing == LyricsTiming.None) return dto;
+        dto.Timing = LyricsTiming.Plain;
+        dto.Duet = false;
+        dto.Lines = dto.Lines.Where(l => l.Text.Length > 0).Select(l => new LyricLineDto
+        {
+            Text = l.Text,
+            Rom = string.IsNullOrEmpty(l.Rom?.Text) ? null : new LyricLineDto { Text = l.Rom.Text },
+        }).ToList();
+        return dto;
+    }
 
     // ---------------------------------------------------------------- lrc.red (Apple TTML)
 
@@ -973,8 +1012,8 @@ public sealed class LyricsService
         {
             var onAlbum = (await AskLrcRedAsync($"artist={Uri.EscapeDataString(FirstArtist(artist))}&album={Uri.EscapeDataString(album)}{seconds}", cancellationToken))
                 .Where(r => AlbumMatches(album, r.Album) && ArtistMatches(artist, r.Artist)).ToList();
-            pick = onAlbum.Where(r => TitleMatches(title, r.Title))
-                .OrderByDescending(r => r.Timing == LyricsTiming.Word).ThenBy(r => duration > 0 ? Math.Abs(r.Duration - duration) : 0).FirstOrDefault();
+            pick = onAlbum.Where(r => TitleMatches(title, r.Title) && SameLanguage(title, r.Title))
+                .OrderBy(r => OtherCut(title, duration, r.Title, r.Duration)).ThenByDescending(r => r.Timing == LyricsTiming.Word).ThenBy(r => duration > 0 ? Math.Abs(r.Duration - duration) : 0).FirstOrDefault();
             // Only across scripts: two English titles that merely share a length are different
             // songs (Chicago's "Hard To Say I'm Sorry" 232 s took "Saturday In the Park" 233 s
             // from the same album).
@@ -1002,13 +1041,14 @@ public sealed class LyricsService
             if (loose != attempts[0]) attempts.Add(loose);
             foreach (var (askTitle, askArtist) in attempts)
             {
-                var bestScore = -1.0;
+                var bestScore = double.NegativeInfinity;
                 foreach (var row in await AskLrcRedAsync($"track={Uri.EscapeDataString(askTitle)}&artist={Uri.EscapeDataString(askArtist)}{seconds}", cancellationToken))
                 {
-                    if (!TitleMatches(title, row.Title) || !ArtistMatches(artist, row.Artist)) continue;
-                    // The length picks between cuts of the same song, but it cannot veto: right
-                    // after a song change the remote may still be holding the last song's length.
-                    var score = (row.Timing == LyricsTiming.Word ? 10 : 0)
+                    if (!TitleMatches(title, row.Title) || !ArtistMatches(artist, row.Artist) || !SameLanguage(title, row.Title)) continue;
+                    // Another recording comes last: only its words can be used (see Untime). Right
+                    // after a song change the remote may still hold the last song's length; it
+                    // asks again when the right one arrives.
+                    var score = (OtherCut(title, duration, row.Title, row.Duration) ? -50 : 0) + (row.Timing == LyricsTiming.Word ? 10 : 0)
                         + (Norm(row.Title) == Norm(title) ? 4 : 0)
                         + (AlbumMatches(album, row.Album) ? 15 : 0)
                         + (duration > 0 && row.Duration > 0 && DurationMatches(duration, row.Duration) ? 20 + 3.5 - Math.Abs(duration - row.Duration) : 0);
@@ -1022,8 +1062,10 @@ public sealed class LyricsService
         var ttml = await GetTextAsync(pick.Url, cancellationToken: cancellationToken);
         if (ttml is null) return null;
         var parsed = ParseTtml(ttml);
-        if (parsed is not null) parsed.Source = "Apple Music (lrc.red)";
-        return parsed;
+        if (parsed is null) return null;
+        parsed.Source = "Apple Music (lrc.red)";
+        // A title in another script says nothing about the cut, so only its length counts then.
+        return OtherCut(title, duration, TitleMatches(title, pick.Title) ? pick.Title : title, pick.Duration) ? Untime(parsed) : parsed;
     }
 
     private static double ParseTime(string? raw)
@@ -1263,12 +1305,27 @@ public sealed class LyricsService
         if (doc is null || !doc.RootElement.TryGetProperty("lyrics", out var rows) || rows.ValueKind != JsonValueKind.Array) return null;
 
         var meta = doc.RootElement.TryGetProperty("metadata", out var m) ? m : default;
-        // This service answers with its closest guess, so check it is the same song.
+        // This service answers with its closest guess, so check it is the same song. It does not
+        // always say who sings or how long the song is; a line starting after our song has ended
+        // also gives another song away.
+        string gotTitle = "", names = "";
+        double gotLength = 0;
         if (meta.ValueKind == JsonValueKind.Object)
         {
-            var gotTitle = Str(meta, "title");
-            if (gotTitle.Length > 0 && !TitleMatches(title, gotTitle)) return null;
+            gotTitle = Str(meta, "title");
+            if (gotTitle.Length > 0 && (!TitleMatches(title, gotTitle) || !SameLanguage(title, gotTitle))) return null;
+            names = meta.TryGetProperty("artists", out var artists) && artists.ValueKind == JsonValueKind.Array
+                ? string.Join(", ", artists.EnumerateArray().Select(a => a.ValueKind == JsonValueKind.String ? a.GetString() : a.ValueKind == JsonValueKind.Object ? Str(a, "name") : ""))
+                : Str(meta, "artist");
+            if (names.Length > 0 && !ArtistMatches(artist, names)) return null;
+            if (meta.TryGetProperty("totalDuration", out var total))
+                gotLength = total.ValueKind == JsonValueKind.Number ? (total.GetDouble() > 10000 ? total.GetDouble() / 1000 : total.GetDouble())
+                    : total.ValueKind == JsonValueKind.String ? ParseTime(total.GetString()) : 0;
+            if (!double.IsFinite(gotLength)) gotLength = 0;
         }
+        if (duration > 0 && rows.EnumerateArray().Any(row => Num(row, "time") / 1000 > duration + 3)) return null;
+        // Same title but no proof of the artist, and the length is off: more likely another song.
+        if (names.Length == 0 && duration > 0 && gotLength > 0 && !DurationMatches(duration, gotLength)) return null;
 
         var persons = new HashSet<string>();
         if (meta.ValueKind == JsonValueKind.Object && meta.TryGetProperty("agents", out var agents) && agents.ValueKind == JsonValueKind.Object)
@@ -1352,7 +1409,7 @@ public sealed class LyricsService
             var writers = w.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToList();
             if (writers.Count > 0) dto.Writers = writers;
         }
-        return dto;
+        return OtherCut(title, duration, gotTitle.Length > 0 ? gotTitle : title, gotLength) ? Untime(dto) : dto;
     }
 
     // ---------------------------------------------------------------- LRCLIB (line by line)
@@ -1370,15 +1427,17 @@ public sealed class LyricsService
             keep = await GetJsonAsync($"https://lrclib.net/api/search?track_name={Uri.EscapeDataString(BaseTitle(title))}&artist_name={Uri.EscapeDataString(FirstArtist(artist))}", cancellationToken: cancellationToken);
             if (keep is not null && keep.RootElement.ValueKind == JsonValueKind.Array)
             {
-                var bestScore = -1.0;
+                var bestScore = double.NegativeInfinity;
                 foreach (var row in keep.RootElement.EnumerateArray())
                 {
                     var gotDuration = Num(row, "duration");
-                    if (!TitleMatches(title, Str(row, "trackName")) || !ArtistMatches(artist, Str(row, "artistName"))) continue;
+                    if (!TitleMatches(title, Str(row, "trackName")) || !ArtistMatches(artist, Str(row, "artistName"))
+                        || !SameLanguage(title, Str(row, "trackName"))) continue;
                     var timed = Str(row, "syncedLyrics");
                     var text = timed.Length > 0 ? timed : Str(row, "plainLyrics");
                     if (text.Length == 0) continue;
-                    var score = (timed.Length > 0 ? 10 : 0)
+                    var score = (OtherCut(title, duration, Str(row, "trackName"), gotDuration) ? -50 : 0)
+                        + (timed.Length > 0 ? 10 : 0)
                         + (OwnScript(text) ? 6 : 0)
                         + (duration > 0 && gotDuration > 0 && DurationMatches(duration, gotDuration) ? 20 + 3.5 - Math.Abs(duration - gotDuration) : 0);
                     if (score > bestScore) { bestScore = score; pick = row; }
@@ -1401,18 +1460,27 @@ public sealed class LyricsService
             {
                 foreach (var raw in synced.Split('\n'))
                 {
-                    var match = Regex.Match(raw, @"^\s*\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$");
+                    // A repeated line can carry all its times at once: [00:10.00][01:20.00]text
+                    var match = Regex.Match(raw, @"^\s*((?:\[\d+:\d+(?:\.\d+)?\]\s*)+)(.*)$");
                     if (!match.Success) continue;
-                    var t = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) * 60
-                        + double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
-                    dto.Lines.Add(new LyricLineDto { T = t, Text = match.Groups[3].Value.Trim() });
+                    foreach (Match at in Regex.Matches(match.Groups[1].Value, @"\[(\d+):(\d+(?:\.\d+)?)\]"))
+                        dto.Lines.Add(new LyricLineDto
+                        {
+                            T = int.Parse(at.Groups[1].Value, CultureInfo.InvariantCulture) * 60 + double.Parse(at.Groups[2].Value, CultureInfo.InvariantCulture),
+                            Text = match.Groups[2].Value.Trim(),
+                        });
                 }
                 dto.Lines = dto.Lines.OrderBy(l => l.T).ToList();
                 // A line lasts until the next one starts. Empty lines only mark a pause.
                 for (var i = 0; i < dto.Lines.Count; i++)
                     dto.Lines[i].E = i + 1 < dto.Lines.Count ? dto.Lines[i + 1].T : (duration > 0 ? duration : dto.Lines[i].T + 5);
                 dto.Lines.RemoveAll(l => l.Text.Length == 0);
-                if (dto.Lines.Count > 0) { dto.Timing = LyricsTiming.Line; return dto; }
+                if (dto.Lines.Count > 0)
+                {
+                    dto.Timing = LyricsTiming.Line;
+                    var gotTitle = Str(pick.Value, "trackName");
+                    return OtherCut(title, duration, gotTitle.Length > 0 ? gotTitle : title, Num(pick.Value, "duration")) ? Untime(dto) : dto;
+                }
             }
             var plain = Str(pick.Value, "plainLyrics");
             if (plain.Length == 0) return null;

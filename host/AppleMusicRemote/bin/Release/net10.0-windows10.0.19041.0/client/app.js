@@ -6025,7 +6025,7 @@
       add("p", "It may be an instrumental, or too new to have any yet.");
     } else {
       add("h3", "Couldn't get the lyrics");
-      add("p", "Your PC did not answer, or it is offline.");
+      add("p", "Nothing answered. Check the internet connection, then try again.");
       const retry = add("button", "Try again");
       retry.type = "button";
       retry.className = "text-btn";
@@ -6086,6 +6086,8 @@
           shown = next;
           remember(next);
           setLyrics(next);
+        } else if (next && !shown && LYR.status === "error") {
+          showLyricsStatus("none");  // answered now, and there are none
         }
         lookAgain(attempt + 1);
       }, delay ?? [5000, 12000, 30000, 60000][attempt]);
@@ -6109,6 +6111,7 @@
     } catch (e) {
       if (seq !== LYR.seq) return;
       showLyricsStatus("error");
+      lookAgain(0);
     }
   }
 
@@ -6557,6 +6560,18 @@
     return !supplied && /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3\uf900-\ufaff\uff66-\uff9f]/u.test(text);
   }
 
+  // The mod's page stamps itself on <html>; the Remote's own number is raised by hand.
+  const ROMAN_WORKER_V = document.documentElement.dataset.v || "20261222a";
+  // Loading the Japanese dictionary takes a moment, so inside Apple Music the worker stays for
+  // the next songs. Phones and browsers get the memory back at once.
+  const ROMAN_KEEP_MS = EMBED ? 180000 : 0;
+
+  function restRomanizationWorker() {
+    clearTimeout(LYR.romanIdle);
+    if (!ROMAN_KEEP_MS) { retireRomanizationWorker(); return; }
+    LYR.romanIdle = setTimeout(() => { if (!LYR.romanJob) retireRomanizationWorker(); }, ROMAN_KEEP_MS);
+  }
+
   async function romanizationWorker() {
     if (!LYR.romanWorkerReady) {
       const epoch = LYR.romanWorkerEpoch;
@@ -6566,14 +6581,14 @@
           // Android's bundled page has a file origin. A blob worker can load the
           // same local-PC assets without granting it access to phone files.
           const assetBase = baseUrl().replace(/\/$/, "") + "/";
-          const response = await fetch(assetBase + "romanize-worker.js?v=20261113b");
+          const response = await fetch(assetBase + `romanize-worker.js?v=${ROMAN_WORKER_V}`);
           if (!response.ok) throw new Error("Pronunciation worker could not load");
           const blob = new Blob([`self.AMR_ASSET_BASE=${JSON.stringify(assetBase)};\n`, await response.text()], { type: "application/javascript" });
           if (epoch !== LYR.romanWorkerEpoch) throw new Error("Pronunciation cancelled");
           const url = URL.createObjectURL(blob);
           try { worker = new Worker(url); } finally { setTimeout(() => URL.revokeObjectURL(url), 60000); }
         } else {
-          worker = new Worker(new URL("romanize-worker.js?v=20261113b", document.baseURI));
+          worker = new Worker(new URL(`romanize-worker.js?v=${ROMAN_WORKER_V}`, document.baseURI));
         }
         LYR.romanWorker = worker;
         worker.onmessage = ({ data: answer }) => {
@@ -6581,7 +6596,7 @@
           const job = LYR.romanJob;
           if (!job || job.id !== answer.id) return;
           LYR.romanJob = null;
-          retireRomanizationWorker();
+          if (answer.error) retireRomanizationWorker(); else restRomanizationWorker();
           job.resolve(answer);
         };
         worker.onerror = () => {
@@ -6607,10 +6622,12 @@
 
   function cancelRomanization() {
     LYR.romanRequest++;
+    const busy = !!LYR.romanJob;
     LYR.romanJob?.resolve({ cancelled: true });
     LYR.romanJob = null;
     LYR.romanGeneratingFor = null;
-    retireRomanizationWorker();
+    if (busy || !ROMAN_KEEP_MS) retireRomanizationWorker();
+    else if (LYR.romanWorkerReady) restRomanizationWorker();
   }
 
   function suspendLyrics() {
@@ -6622,7 +6639,7 @@
       LYR.raf = 0;
       return;
     }
-    if (LYR.suspended && !LYR.romanWorkerReady) return;
+    if (LYR.suspended && !(ROMAN_KEEP_MS ? LYR.romanJob : LYR.romanWorkerReady)) return;
     LYR.suspended = true;
     if (LYR.raf) cancelAnimationFrame(LYR.raf);
     LYR.raf = 0;
@@ -6646,7 +6663,7 @@
         LYR.romanJob?.resolve({ cancelled: true });
         LYR.romanJob = { id, resolve, reject };
         const trackHint = `${state.data?.track?.title || ""} ${state.data?.track?.artist || ""}`;
-        const language = data.language || data.lang || (/[\u3040-\u30ff]/u.test(trackHint) ? "ja" : "");
+        const language = /^(ja|ko|zh|yue)\b/i.test(data.language || "") ? data.language : (/[\u3040-\u30ff]/u.test(trackHint) ? "ja" : "");
         worker.postMessage({ id, lines: [...data.lines, ...bgs.map((line) => line.bg)], language });
       });
       if (answer.cancelled || id !== LYR.romanRequest || LYR.data !== data || LYR.status !== "ready") return;

@@ -486,6 +486,7 @@ public sealed class RemoteServer
         lock (_pairGate)
         {
             _config.Token = Config.NewKey();
+            _config.OlderDevices = false;
             _config.Devices.Clear();
             _config.BeaconKey = Config.NewKey();
             _config.PairCode = Config.NewCode();
@@ -514,7 +515,7 @@ public sealed class RemoteServer
         lock (_pairGate)
         {
             var list = _config.Devices.Select(d => (d.Id, $"{d.Name} (paired {d.PairedAt.ToLocalTime():d MMM})")).ToList();
-            list.Insert(0, (OlderDevicesId, "Devices paired before December 2026"));
+            if (_config.OlderDevices != false) list.Insert(0, (OlderDevicesId, "Devices paired before December 2026"));
             return list;
         }
     }
@@ -529,6 +530,7 @@ public sealed class RemoteServer
             {
                 oldToken = _config.Token;
                 _config.Token = Config.NewKey();
+                _config.OlderDevices = false;
             }
             else
             {
