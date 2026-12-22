@@ -23,7 +23,9 @@ public sealed class TrayApp : ApplicationContext
         _server = server;
         _smtc = smtc;
         _uia = uia;
-        _ui = SynchronizationContext.Current;
+        // Windows Forms only sets one up with the first control, which does not exist yet here:
+        // left empty, "Paired" messages from the server had nowhere to go.
+        _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         // The QR window shows a one-time code; once a device has used it, the code is dead.
         _server.Paired += name => _ui?.Post(_ =>
         {

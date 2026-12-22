@@ -2738,6 +2738,8 @@
   }
 
   function saveTarget(host, token) {
+    // Another PC's clock says nothing about this one's (see isStaleState).
+    if (host !== state.host) state.data = null;
     state.host = host;
     state.token = token;
     try { localStorage.setItem(STORE_KEY, JSON.stringify({ host, token })); } catch (e) { /* ignore */ }
@@ -2844,7 +2846,7 @@
       });
       if (res.status === 401) throw new Error("Not paired");
       if (!res.ok) throw new Error(`Request failed (${res.status})`);
-      return res.json();
+      return await res.json();
     } catch (e) {
       if (e.name === "AbortError") throw new Error("The PC did not answer");
       throw e;
@@ -3026,7 +3028,10 @@
     if (!next.sentAt || !state.data?.sentAt) return false;
     const nextAt = Date.parse(next.sentAt);
     const prevAt = Date.parse(state.data.sentAt);
-    return Number.isFinite(nextAt) && Number.isFinite(prevAt) && nextAt < prevAt;
+    return Number.isFinite(nextAt) && Number.isFinite(prevAt) && nextAt < prevAt
+      // Replies only overtake each other by moments. Further back than that, the PC's clock was
+      // set back, and waiting for it to catch up would freeze the remote.
+      && prevAt - nextAt < 15000;
   }
 
   let connTimer = 0;
@@ -4206,7 +4211,7 @@
     COVER.x.to(0, -skip.dir * 300, SPRINGS.pop);
   }
 
-  function updateArt(url) {
+  function updateArt(url, tries = 0) {
     state.artUrl = url;
     const token = ++COVER.token;
     const img = $("art");
@@ -4269,7 +4274,11 @@
       if (COVER.skip) settleSkip();
       // A /art/live address goes dead when the PC's cover changes again (the next render
       // brings the new one): keep the picture already showing instead of flashing empty.
-      if (img.getAttribute("src") && !img.hidden) return;
+      // A download that merely failed is tried again, and after that the last song's cover goes.
+      if (tries < 3) {
+        setTimeout(() => { if (token === COVER.token) updateArt(url, tries + 1); }, 1500 * (tries + 1));
+        if (img.getAttribute("src") && !img.hidden) return;
+      }
       img.hidden = true;
       empty.hidden = false;
     };
@@ -5948,7 +5957,9 @@
     if (index !== lastIndex + 1) APPLE_SYNC.jump = { index, t: best.t, at, key: LYR.key, how: tapped ? "tapped here" : "jump from elsewhere" };
     APPLE_SYNC.last = best;
     APPLE_SYNC.lastAt = at;
-    APPLE_SYNC.shift = best.t - raw;
+    // Without the Earlier/Later adjustment, which is already in raw: measured against it, the
+    // shift took the adjustment straight back out at the next line.
+    APPLE_SYNC.shift = best.t - (raw - LYR.offset);
     APPLE_SYNC.key = LYR.key;
     APPLE_SYNC.rev = LYR.clock.rev;
     if (APPLE_SYNC.lines++ % 10 === 0) RLOG.add("lyrics", `apple clock shift ${APPLE_SYNC.shift.toFixed(3)}s`);
@@ -6561,7 +6572,7 @@
   }
 
   // The mod's page stamps itself on <html>; the Remote's own number is raised by hand.
-  const ROMAN_WORKER_V = document.documentElement.dataset.v || "20261222a";
+  const ROMAN_WORKER_V = document.documentElement.dataset.v || "20261222b";
   // Loading the Japanese dictionary takes a moment, so inside Apple Music the worker stays for
   // the next songs. Phones and browsers get the memory back at once.
   const ROMAN_KEEP_MS = EMBED ? 180000 : 0;
@@ -9039,7 +9050,7 @@
       }
       state.queueDeferred = false;
       const items = payload.items || [];
-      if (!items.length && existing.length && background) {
+      if (!items.length && existing.length && background && !payload.empty) {
         // A background read that finds nothing means Apple Music wasn't readable, so keep what is on screen.
         state.queueFetchedAt = nowMs();
         return;
@@ -9121,7 +9132,16 @@
     if (!$("searchInput").value.trim()) renderSearchHome();
   }
 
+  let searchTimer = 0;
+  let deepTimer = 0;
+  // A search picked or cleared by hand replaces whatever typing had lined up.
+  function stopTypedSearch() {
+    clearTimeout(searchTimer);
+    clearTimeout(deepTimer);
+  }
+
   function runSearchFor(text) {
+    stopTypedSearch();
     $("searchInput").value = text;
     $("searchClear").hidden = !text;
     rememberSearch(text);
@@ -9263,7 +9283,8 @@
       renderSuggestions(q, payload.suggestions || []);
       $("searchHint").textContent = payload.error && !items.length ? payload.error : "";
       const key = items.map((t) => t.id).join(",");
-      if (searchShown.q === q && searchShown.key === key) return;
+      // Nothing found twice still has to swap the loading bars for the "no songs" text.
+      if (searchShown.q === q && searchShown.key === key && (items.length || !deep)) return;
       const animate = searchShown.q !== q;
       searchShown = { q, key };
       results.innerHTML = "";
@@ -9743,6 +9764,9 @@
       ids.forEach((id) => {
         const input = $(id);
         input.addEventListener("input", () => {
+          // Skipping a repeat is for one drag only. Later on the PC's volume may have been
+          // changed elsewhere, so the same number is a real change again.
+          if (nowMs() - lastSentAt > 1000) lastSentValue = -1;
           pendingValue = Number(input.value);
           $(isApp ? "volAppValue" : "volSysValue").textContent = String(pendingValue);
           state[pendingKey] = { value: pendingValue, at: nowMs() };
@@ -9860,14 +9884,13 @@
     $("searchClear").onclick = () => {
       $("searchInput").value = "";
       $("searchClear").hidden = true;
+      stopTypedSearch();
       void doSearch("");
       $("searchInput").focus();
     };
 
     // Quick results while typing (home store only); once typing pauses, a deeper
     // search that also checks other stores and looser versions of the words.
-    let searchTimer = 0;
-    let deepTimer = 0;
     $("searchInput").addEventListener("input", () => {
       const value = $("searchInput").value;
       $("searchClear").hidden = !value;

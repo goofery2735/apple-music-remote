@@ -893,10 +893,26 @@ public sealed class LyricsService
     {
         var a = Norm(want);
         var b = Norm(got);
-        if (a.Length == 0 || b.Length == 0) return true;
-        if (a.Contains(b) || b.Contains(a)) return true;
-        var first = Norm(FirstArtist(want));
-        return first.Length > 1 && b.Contains(first);
+        if (a.Length == 0 || b.Length == 0 || a == b) return true;
+        return NameInside(want, got) || NameInside(got, want) || NameInside(got, FirstArtist(want));
+    }
+
+    // True when one name sits inside the other as whole words: "Eve" is in "Eve & Gwen Stefani" but
+    // not in "Steve Lacy". Spacing and dots may differ ("AC/DC", "ACDC"). Chinese, Japanese and
+    // Korean names have no spaces to go by, so there any overlap counts.
+    private static bool NameInside(string whole, string part)
+    {
+        var wanted = Norm(part);
+        if (wanted.Length == 0) return false;
+        if (Regex.IsMatch(wanted, @"[\u1100-\u11ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")) return Norm(whole).Contains(wanted);
+        var words = Regex.Split(whole, @"[^\p{L}\p{N}]+").Select(Norm).Where(w => w.Length > 0).ToArray();
+        for (var i = 0; i < words.Length; i++)
+        {
+            var run = "";
+            for (var j = i; j < words.Length && run.Length < wanted.Length; j++) run += words[j];
+            if (run == wanted) return true;
+        }
+        return false;
     }
 
     // A different cut of the same song (live, acoustic, extended) has different timing.

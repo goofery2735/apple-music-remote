@@ -41,7 +41,7 @@ class FakeWorker {
   terminate() { this.terminated = true; }
 }
 const context = vm.createContext({ Element,
-  console, URL, Worker: FakeWorker, setTimeout,
+  console, URL, Worker: FakeWorker, setTimeout, clearTimeout,
   location: { protocol: 'http:' },
   document: {
     hidden: false, baseURI: 'http://localhost/',
@@ -57,13 +57,14 @@ vm.runInContext(`
   const JOINED_SCRIPT = /[\\u0600-\\u06ff]/;
   const graphemes = text => Array.from(new Intl.Segmenter(undefined, {granularity:'grapheme'}).segment(text), p => p.segment);
   ${['LY_UNSUNG', 'LY_SUNG', 'LY_NOW', 'LY_RADIUS', 'LY_SWELL_SPRING', 'LY_GLIDE'].map(constant).join('\n')}
+  const ROMAN_WORKER_V = 'test', ROMAN_KEEP_MS = 0; // 0: let the worker go at once
   const PAD = {on: false}; // phone layout
   const IOS = false; // phone paths (the iPad has its own frame-loop branches)
   const $ = () => new Element(); // a page element that is not mid slide-out
-  const LYR = {romanWorkerReady:null, romanWorker:null, romanWorkerEpoch:0,
+  const LYR = {settling: new Set(), romanWorkerReady:null, romanWorker:null, romanWorkerEpoch:0,
     romanRequest:0, romanJob:null, romanGeneratingFor:null, suspended:false, rows:[], raf:1};
   ${['stepSpring', 'splitHyphenated', 'lyricSoftness', 'buildLyricWords', 'lyricGlideRamp', 'lyricWavePosition', 'lyricSwell',
-    'prepareLyricRow', 'paintRow', 'clearRow', 'romanizationWorker',
+    'prepareLyricRow', 'paintRow', 'clearRow', 'romanizationWorker', 'restRomanizationWorker',
     'retireRomanizationWorker', 'cancelRomanization', 'suspendLyrics'].map(extract).join('\n')}
   globalThis.api = {LYR, LY_GLIDE, buildLyricWords, paintRow, clearRow, romanizationWorker,
     cancelRomanization, suspendLyrics};

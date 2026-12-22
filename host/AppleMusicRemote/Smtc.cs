@@ -697,6 +697,7 @@ public sealed class SmtcService
                         TrackVersion++;
                         return;
                     }
+                    var outgoingAlbum = Track is null ? "" : AlbumKey(Track.Artist, Track.Album);
                     Track = new TrackDto
                     {
                         Id = "smtc:" + StableHash(key),
@@ -705,13 +706,14 @@ public sealed class SmtcService
                         Album = props.AlbumTitle ?? "",
                         Duration = Duration.TotalSeconds,
                     };
-                    if (Artwork is { Length: > 0 } outgoing && !_recentCovers.Any(c => SameBytes(c, outgoing)))
+                    if (Artwork is { Length: > 0 } outgoing && !ArtworkUnsure && !_recentCovers.Any(c => SameBytes(c.Bytes, outgoing)))
                     {
-                        _recentCovers.Add(outgoing);
+                        _recentCovers.Add((outgoingAlbum, outgoing));
                         if (_recentCovers.Count > 5) _recentCovers.RemoveAt(0);
                     }
                     var stale = _recentCovers.ToArray();
                     Artwork = null;
+                    ArtworkUnsure = false;
                     TrackVersion++;
                     // On a skip Windows usually hands over the new title with an earlier song's cover
                     // (with fast skips, one from two or three songs back).
@@ -719,7 +721,7 @@ public sealed class SmtcService
                     // then uses the store cover) and let SettleArtworkAsync wait for the real one;
                     // a same-album song keeps it later.
                     var first = await ReadThumbnailAsync(props);
-                    Artwork = stale.Any(c => SameBytes(first, c)) ? null : first;
+                    Artwork = stale.Any(c => SameBytes(first, c.Bytes)) ? null : first;
                     _ = SettleArtworkAsync(TrackVersion, key, stale);
                 }
                 else if (Track is not null && Duration.TotalSeconds > 0 && Math.Abs(Track.Duration - Duration.TotalSeconds) > 1)
@@ -759,9 +761,16 @@ public sealed class SmtcService
     // When a song ends on its own, Windows announces the new title before the new cover is ready,
     // so the first read can be empty or still the last song's cover. Look again for a few seconds.
     // Covers of the last few songs, so a stale cover Windows hands over is recognised.
-    private readonly List<byte[]> _recentCovers = new();
+    private readonly List<(string Album, byte[] Bytes)> _recentCovers = new();
 
-    private async Task SettleArtworkAsync(long version, string key, byte[][] previous)
+    /// <summary>The cover on show may still be an earlier song's: good enough to look at, never saved.</summary>
+    public bool ArtworkUnsure { get; private set; }
+
+    // Apple Music reports the artist as "Artist — Album" and often leaves the album itself empty.
+    private static string AlbumKey(string? artist, string? album) =>
+        (!string.IsNullOrWhiteSpace(album) ? album : (artist ?? "").Split(" — ", 2) is [_, var tail] ? tail : "").Trim().ToLowerInvariant();
+
+    private async Task SettleArtworkAsync(long version, string key, (string Album, byte[] Bytes)[] previous)
     {
         try
         {
@@ -781,13 +790,20 @@ public sealed class SmtcService
                     var fresh = await ReadThumbnailAsync(props);
                     if (fresh is not { Length: > 0 }) continue;
                     var current = Artwork;
-                    if (previous.Any(c => SameBytes(fresh, c)))
+                    var match = previous.FirstOrDefault(c => SameBytes(fresh, c.Bytes));
+                    if (match.Bytes is not null)
                     {
                         // Still the last song's cover: either Windows is slow or it is the same album.
                         // After 2.5 s with nothing new, take it as the same album.
-                        if (current is null && since.Elapsed.TotalSeconds >= 2.5)
+                        // The album name settles it when there is one: another album's cover is only
+                        // taken after the last look, and marked so that it is never saved as this song's.
+                        var album = AlbumKey(Track?.Artist, Track?.Album);
+                        var sameAlbum = album.Length > 0 && album == match.Album;
+                        var known = album.Length > 0 && match.Album.Length > 0;
+                        if (current is null && since.Elapsed.TotalSeconds >= 2.5 && (sameAlbum || !known || attempt == 7))
                         {
                             Artwork = fresh;
+                            ArtworkUnsure = !sameAlbum;
                             TrackVersion++;
                             return;
                         }
@@ -795,6 +811,7 @@ public sealed class SmtcService
                     }
                     if (SameBytes(fresh, current)) return;
                     Artwork = fresh;
+                    ArtworkUnsure = false;
                     TrackVersion++;
                     return;
                 }

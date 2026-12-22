@@ -105,7 +105,10 @@ class MainActivity : Activity() {
                 return true
             }
         }
-        handlePairIntent(intent)
+        // Android hands the same link over again when it rebuilds the app or it is reopened from
+        // the recent apps list; only a link that was opened just now is a new pairing.
+        val reopened = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !reopened) handlePairIntent(intent)
         web.loadUrl("file:///android_asset/index.html")
         web.fitsSystemWindows = false
         web.setPadding(0, 0, 0, 0)

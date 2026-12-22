@@ -27,6 +27,10 @@ public sealed class UiaService
     public string? LastError { get; private set; }
     public bool LastQueueDeferred { get; private set; }
 
+    /// <summary>The last read found Up Next open and readable with nothing in it, twice in a row.</summary>
+    public bool LastQueueEmpty { get; private set; }
+    private int _emptyQueueReads;
+
     // Listing every process costs ~3.5 ms and this is read many times a second, so the
     // found process is kept and only checked for having exited.
     private readonly object _pidGate = new();
@@ -845,6 +849,8 @@ public sealed class UiaService
     private List<QueueItemDto> ReadAppleQueueCore(bool force, bool background, TrackDto? current)
     {
         LastQueueDeferred = false;
+        LastQueueEmpty = false;
+        var listRead = false;
         // Quiet mode, for a fullscreen game in front: the window is shown only off-screen,
         // at the bottom of the z-order and never activated, and nothing is clicked or
         // toggled. Opening the Up Next panel is the one step that takes focus, so a
@@ -1054,6 +1060,7 @@ public sealed class UiaService
                 pages = page + 1;
                 var before = result.Count;
                 CollectQueueRows(list, result, seen, 100);
+                listRead = true;
                 if (result.Count >= 100) break;
                 if (scroll is null || !needScroll) break;
 
@@ -1131,6 +1138,18 @@ public sealed class UiaService
         if (_queuePanelOpenedByUs && !wasHidden) EnsureQueuePanel(false, foregroundBefore);
 
         Log.Info($"apple queue read: {result.Count} items, pages={pages}, scrollable={scrollable}");
+        _emptyQueueReads = listRead && result.Count == 0 ? _emptyQueueReads + 1 : 0;
+        if (_emptyQueueReads >= 2)
+        {
+            // One empty read can be the window not being ready; two in a row with the list open mean
+            // Up Next was cleared.
+            _queueCache = new List<QueueItemDto>();
+            _queueCacheAt = DateTime.UtcNow;
+            _queueReadTrack = current;
+            _queueStale = false;
+            LastQueueEmpty = true;
+            return new List<QueueItemDto>();
+        }
         if (result.Count == 0 && _queueCache.Count > 0)
         {
             // An empty read is almost always the window not being readable right now, not a real empty queue.
@@ -1235,9 +1254,13 @@ public sealed class UiaService
                 if (parts.Count == 0) continue;
 
                 var title = parts[0];
-                if (title.Equals("Manually Added", StringComparison.OrdinalIgnoreCase)) _collectSection = "manual";
-                else if (title.Equals("Playing Next", StringComparison.OrdinalIgnoreCase)) _collectSection = "next";
-                if (IsQueueHeading(title)) continue;
+                // A song can be called "History" or "Clear" too; only a song row has a length.
+                if (IsQueueHeading(title) && !parts.Skip(1).Any(LooksLikeDuration))
+                {
+                    if (title.Equals("Manually Added", StringComparison.OrdinalIgnoreCase)) _collectSection = "manual";
+                    else if (title.Equals("Playing Next", StringComparison.OrdinalIgnoreCase)) _collectSection = "next";
+                    continue;
+                }
                 var sub = parts.Count > 1 && !IsQueueHeading(parts[1]) ? parts[1] : "";
                 var time = "";
                 for (var i = 1; i < parts.Count; i++)
@@ -2274,7 +2297,8 @@ public sealed class UiaService
 
     private List<AutomationElement> FindSongRows(AutomationElement window, TrackDto track)
     {
-        var rows = new List<(int Score, AutomationElement Element)>();
+        var rows = new List<(int Score, AutomationElement Element, bool ByArtist)>();
+        var firstArtist = (track.Artist ?? "").Split(new[] { " — ", ",", " & ", " feat" }, StringSplitOptions.None)[0].Trim();
         var items = window.FindAll(TreeScope.Descendants,
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem));
 
@@ -2286,14 +2310,17 @@ public sealed class UiaService
             if (!name.Contains(track.Title, StringComparison.OrdinalIgnoreCase)) continue;
 
             var score = 10;
-            if (!string.IsNullOrWhiteSpace(track.Artist) && name.Contains(track.Artist, StringComparison.OrdinalIgnoreCase)) score += 5;
+            var byArtist = firstArtist.Length > 0 && name.Contains(firstArtist, StringComparison.OrdinalIgnoreCase);
+            if (byArtist) score += 5;
             if (name.Contains("Song", StringComparison.OrdinalIgnoreCase)) score += 2;
             if (name.Contains("Track ", StringComparison.OrdinalIgnoreCase)) score += 3;
             if (name.Contains("Album", StringComparison.OrdinalIgnoreCase)) score -= 2;
             if (name.Contains("Artist", StringComparison.OrdinalIgnoreCase)) score -= 5;
-            rows.Add((score, item));
+            rows.Add((score, item, byArtist));
         }
 
+        // When some rows name the artist, the others are the same title by somebody else.
+        if (rows.Any(r => r.ByArtist)) rows.RemoveAll(r => !r.ByArtist);
         return rows.OrderByDescending(r => r.Score).Select(r => r.Element).ToList();
     }
 
@@ -2362,6 +2389,9 @@ public sealed class UiaService
             if (label == "Play Last")
                 return string.Equals(name, "Play Last", StringComparison.OrdinalIgnoreCase) ||
                        string.Equals(name, "Add to Queue", StringComparison.OrdinalIgnoreCase);
+            // "Play “Last Christmas”" is the play item of a song whose own name holds one of the words below.
+            if (label == "Play" && name.StartsWith("Play \u201c", StringComparison.Ordinal) && name.EndsWith("\u201d", StringComparison.Ordinal))
+                return true;
             if (label == "Play")
                 return name.StartsWith("Play", StringComparison.OrdinalIgnoreCase) &&
                        !name.Contains("Next", StringComparison.OrdinalIgnoreCase) &&

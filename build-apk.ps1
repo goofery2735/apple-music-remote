@@ -58,7 +58,7 @@ if ($Install) {
 
 # Android Gradle plugin 8.11 needs Gradle 8.13 to 9.3; Gradle 9.6 breaks it.
 $gradle = Get-ChildItem "$env:USERPROFILE\.gradle\wrapper\dists" -Recurse -Filter gradle.bat -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -match 'gradle-(8\.1[3-9]|9\.[0-3])\.' } |
+    Where-Object { $_.FullName -match 'gradle-(8\.1[3-9]|9\.[0-3])[.-]' } |
     Sort-Object FullName -Descending | Select-Object -First 1
 if (-not $gradle) {
     $gradle = Get-ChildItem "$env:USERPROFILE\.gradle\wrapper\dists" -Recurse -Filter gradle.bat -ErrorAction SilentlyContinue |

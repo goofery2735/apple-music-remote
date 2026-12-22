@@ -436,12 +436,8 @@ public sealed class CatalogService
 
     private static void SaveScaled(byte[] bytes, string path, int longestSide, long quality)
     {
-        if (File.Exists(path))
-        {
-            // Mark it as recently played so CachePrune keeps it.
-            try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); } catch (IOException) { }
-            return;
-        }
+        // Written again each time the song plays: that keeps it fresh for CachePrune, and a wrong
+        // cover saved by an earlier version is put right.
         try
         {
             // Queue rows are small, so a 320 px copy keeps that folder tiny (about 30 KB a song).

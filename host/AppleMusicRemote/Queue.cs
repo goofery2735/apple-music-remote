@@ -6,6 +6,8 @@ public sealed class QueueService
     private readonly object _gate = new();
     private int _current = -1;
     private long _lastAdvanceTick;
+    // Songs were saved here because Apple Music refused them, and none of them has played yet.
+    private bool _waiting;
 
     public List<QueueItemDto> Snapshot()
     {
@@ -27,6 +29,7 @@ public sealed class QueueService
         {
             if (next && _current >= 0 && _current < _items.Count - 1) _items.Insert(_current + 1, item);
             else _items.Add(item);
+            if (_current < 0 || _current + 2 == _items.Count) _waiting = true;
         }
         return item;
     }
@@ -67,6 +70,7 @@ public sealed class QueueService
         lock (_gate)
         {
             _items.Clear();
+            _waiting = false;
             _current = -1;
         }
     }
@@ -78,6 +82,7 @@ public sealed class QueueService
             var index = _items.FindIndex(i => i.Key == key);
             if (index < 0) return null;
             _current = index;
+            _waiting = false;
             return _items[index];
         }
     }
@@ -91,12 +96,16 @@ public sealed class QueueService
         QueueItemDto next;
         lock (_gate)
         {
-            if (_current < 0 || _current >= _items.Count) return false;
-            var current = _items[_current];
-            if (!TrackMatch.SameSong(current.Track, playing)) return false;
+            if (!_waiting)
+            {
+                if (_current < 0 || _current >= _items.Count) return false;
+                var current = _items[_current];
+                if (!TrackMatch.SameSong(current.Track, playing)) return false;
+            }
             if (_current + 1 >= _items.Count) return false;
             next = _items[_current + 1];
             _current++;
+            _waiting = false;
         }
 
         _lastAdvanceTick = now;

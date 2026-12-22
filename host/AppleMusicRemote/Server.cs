@@ -372,10 +372,10 @@ public sealed class RemoteServer
                 var hidden = _uia.IsWindowHidden();
                 // A stale UIA error from an earlier skip/remove must not leak into a
                 // successful read; only report a problem when there is nothing to show.
-                var error = items.Count > 0
+                var error = items.Count > 0 || _uia.LastQueueEmpty
                     ? null
                     : hidden ? "Apple Music's window is closed" : _uia.LastError;
-                return Results.Json(new { items, error, deferred = _uia.LastQueueDeferred });
+                return Results.Json(new { items, error, deferred = _uia.LastQueueDeferred, empty = _uia.LastQueueEmpty });
             }
             finally
             {
@@ -542,6 +542,8 @@ public sealed class RemoteServer
             // The removed device knew the beacon key; a new one stops it faking this PC's
             // beacon to lure the other remotes. Remotes still paired fetch the new one.
             _config.BeaconKey = Config.NewKey();
+            _config.Save();
+            // Twice, so the backup copy forgets the removed device too.
             _config.Save();
         }
         foreach (var client in _clients.Values.ToArray())
@@ -774,7 +776,7 @@ public sealed class RemoteServer
                     // Windows can still be showing the last song's cover for the first few
                     // seconds, so a cover is only saved once the song has been on for a while.
                     if (_smtc.Track is { } playing && playing.Id != _playedArtSavedId && _smtc.Playing &&
-                        _smtc.Artwork is { Length: > 0 } cover && (DateTime.UtcNow - _trackChangedAt).TotalSeconds > 12)
+                        _smtc.Artwork is { Length: > 0 } cover && !_smtc.ArtworkUnsure && (DateTime.UtcNow - _trackChangedAt).TotalSeconds > 12)
                     {
                         _playedArtSavedId = playing.Id;
                         _catalog.RememberPlayedArt(playing, cover);
@@ -1473,8 +1475,8 @@ public sealed class RemoteServer
 
     private static bool NeedsAppleMusic(string cmd) => cmd switch
     {
-        Commands.Play or Commands.Pause or Commands.Toggle or Commands.Next or Commands.Prev or Commands.Stop or Commands.Seek or
-        Commands.Volume or Commands.Shuffle or Commands.Repeat or Commands.QueueAdd or Commands.QueuePlayNow or Commands.QueuePlayApple or
+        // Pause, Stop, Seek and Volume mean nothing to a closed player, so they never open it.
+        Commands.Play or Commands.Toggle or Commands.Next or Commands.Prev or Commands.Shuffle or Commands.Repeat or Commands.QueueAdd or Commands.QueuePlayNow or Commands.QueuePlayApple or
         Commands.QueueRemoveApple or Commands.PlayPlaylist or Commands.RefreshQueue => true,
         _ => false,
     };
