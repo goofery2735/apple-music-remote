@@ -42,6 +42,17 @@ public static class AppleSound
         _metersAt = DateTime.UtcNow;
     }
 
+    private static double Loudest()
+    {
+        double peak = 0;
+        foreach (var meter in _meters)
+        {
+            try { peak = Math.Max(peak, meter.MasterPeakValue); }
+            catch { _metersAt = DateTime.MinValue; }
+        }
+        return peak;
+    }
+
     // Loudest Apple Music session, 0 to 1. NaN when Apple Music has no session at all,
     // so callers can tell "silent" from "cannot hear it".
     public static double Peak()
@@ -52,11 +63,14 @@ public static class AppleSound
             {
                 if (_meters.Count == 0 || DateTime.UtcNow - _metersAt > TimeSpan.FromSeconds(5)) Refresh();
                 if (_meters.Count == 0) return double.NaN;
-                double peak = 0;
-                foreach (var meter in _meters)
+                var peak = Loudest();
+                // Apple Music can open a new session for a jump or a new song. The ones known so
+                // far then stay silent, so while it is quiet, look for new ones often.
+                if (peak <= 0 && DateTime.UtcNow - _metersAt > TimeSpan.FromMilliseconds(150))
                 {
-                    try { peak = Math.Max(peak, meter.MasterPeakValue); }
-                    catch { _metersAt = DateTime.MinValue; }
+                    Refresh();
+                    if (_meters.Count == 0) return double.NaN;
+                    peak = Loudest();
                 }
                 return peak;
             }

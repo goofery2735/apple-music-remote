@@ -1037,6 +1037,8 @@ html.ios .lyrics-body .ly-in, html.ios .lyrics-body .ly-dots-in { animation: non
 .ly-dots-in { display: flex; gap: 0.26em; align-items: center; height: 0.8em; }
 .ly-line.dots.on .ly-dots-in { animation: lyBreathe 2.6s ease-in-out infinite; }
 .ly-dots i { width: 0.34em; height: 0.34em; border-radius: 50%; background: var(--paper); opacity: calc(0.25 + var(--o, 0) * 0.75); transform: scale(calc(0.82 + var(--o, 0) * 0.18)); }
+/* Paused: the dots wait too, so nothing is redrawn. */
+.lyrics-body.resting .ly-line.dots.on .ly-dots-in { animation-play-state: paused; }
 @keyframes lyBreathe { 0%, 100% { transform: scale(0.9); } 50% { transform: scale(1.08); } }
 
 /* Lyrics with no timing at all: plain readable text. */

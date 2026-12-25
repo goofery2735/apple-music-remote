@@ -5912,54 +5912,65 @@
   }
 
   // Apple's own clock (embed only). The am-lyrics DLL inside Apple Music posts the moment
-  // Apple starts each lyric line. That line's start time here, at that moment, is where the
-  // song is, so the gap to this page's own clock is kept as a shift. Every line refreshes it,
-  // and lyricSlide springs the change in, so it never jumps.
-  const APPLE_SYNC = { shift: 0, key: "", lines: 0, last: null, lastAt: 0 };
+  // Apple starts each of its lyric lines. Apple's own file says when that line starts, so that
+  // is where the song is: the gap to this page's clock is kept as a shift, and lyricSlide
+  // springs the change in. The line's start in lyrics from elsewhere (Apple's word by word file
+  // for another release included) is no measure of that: each line differs a little, and
+  // following them made the timing jump back and forth at every line.
+  const APPLE_SYNC = { shift: 0, key: "", lines: 0, last: null, lastAt: 0, data: null, seekTo: null };
+
+  // Apple's own lines for this song, or none when they are not known.
+  const appleLines = (data) => data?.appleLines || (data?.source === "Apple Music" && data.lines) || [];
+  // Apple's line with these words that starts nearest to `near`. Further out than 4 s, the text
+  // matched some other repeat of the line.
+  function appleLineNear(data, text, near) {
+    const want = normLine(text);
+    let best = null;
+    let bestGap = 4;
+    if (want) for (const line of appleLines(data)) {
+      const gap = Math.abs(line.t - near);
+      if (gap <= bestGap && normLine(lineText(line)) === want) { bestGap = gap; best = line; }
+    }
+    return best;
+  }
+  // The line as the lyrics file wrote it, adlibs in brackets included.
+  const lineText = (line) => line.full || line.text || line.words?.map((word) => word.x || "").join("") || "";
   const normLine = (text) => String(text || "").normalize("NFKC").replace(/[\s\u200b-\u200d\u2060\p{P}\p{S}]/gu, "").toLowerCase();
 
   function appleLineStarted(text) {
     const data = LYR.data;
     if (!LYR.timed || !data?.lines?.length) return;
-    const want = normLine(text);
-    if (!want) return;
     const at = nowMs();
     const raw = rawLyricPosition(at);
     // Just after a tapped line, Apple is wherever it was sent, not where this page's clock
     // still thinks the song is, so match near the tapped line instead.
-    const seeking = APPLE_SYNC.seekLine && at - APPLE_SYNC.seekAt < 5000;
-    const near = seeking ? APPLE_SYNC.seekLine.t : raw;
-    let best = null;
-    let bestGap = Infinity;
-    for (const line of data.lines) {
-      if (normLine(line.text || line.words?.map((word) => word.x || "").join("")) !== want) continue;
-      const gap = Math.abs(line.t - near);
-      if (gap < bestGap) { bestGap = gap; best = line; }
-    }
-    // Further out than this, the text matched some other repeat of the line.
-    if (!best || bestGap > 4) return;
+    const seeking = APPLE_SYNC.seekTo !== null && at - APPLE_SYNC.seekAt < 5000;
+    const best = appleLineNear(data, text, seeking ? APPLE_SYNC.seekTo : raw - LYR.offset);
+    if (!best) return;
     // When Apple moves on, the line that just finished can send one late notice of its own.
     // Taken as a start, it would pull the clock back and replay that line, so a line at or
     // before the last one, this soon after it, is ignored. A tapped line is never stray.
-    const tapped = seeking && best === APPLE_SYNC.seekLine;
-    if (tapped) APPLE_SYNC.seekLine = null;
+    const tapped = seeking && Math.abs(best.t - APPLE_SYNC.seekTo) < 0.01;
+    if (tapped) APPLE_SYNC.seekTo = null;
     if (!tapped && APPLE_SYNC.key === LYR.key && APPLE_SYNC.last && best.t <= APPLE_SYNC.last.t && at - APPLE_SYNC.lastAt < 1500) return;
     // Seek check: after a jump, the next line should come exactly the lyrics' gap later. Any
     // shortfall is how far into the line the jump really landed.
-    const index = data.lines.indexOf(best);
+    const lines = appleLines(data);
+    const index = lines.indexOf(best);
     const jump = APPLE_SYNC.jump;
     if (jump && jump.key === LYR.key && index === jump.index + 1 && at - jump.at < 20000) {
       const into = (best.t - jump.t) - (at - jump.at) / 1000;
       RLOG.add("lyrics", `seek check: landed ${into.toFixed(2)}s into the line (${jump.how})`);
       APPLE_SYNC.jump = null;
     }
-    const lastIndex = APPLE_SYNC.last && APPLE_SYNC.key === LYR.key ? data.lines.indexOf(APPLE_SYNC.last) : -1;
+    const lastIndex = APPLE_SYNC.last && APPLE_SYNC.key === LYR.key ? lines.indexOf(APPLE_SYNC.last) : -1;
     if (index !== lastIndex + 1) APPLE_SYNC.jump = { index, t: best.t, at, key: LYR.key, how: tapped ? "tapped here" : "jump from elsewhere" };
     APPLE_SYNC.last = best;
     APPLE_SYNC.lastAt = at;
     // Without the Earlier/Later adjustment, which is already in raw: measured against it, the
     // shift took the adjustment straight back out at the next line.
     APPLE_SYNC.shift = best.t - (raw - LYR.offset);
+    APPLE_SYNC.data = data;
     APPLE_SYNC.key = LYR.key;
     APPLE_SYNC.rev = LYR.clock.rev;
     if (APPLE_SYNC.lines++ % 10 === 0) RLOG.add("lyrics", `apple clock shift ${APPLE_SYNC.shift.toFixed(3)}s`);
@@ -5977,7 +5988,8 @@
     // The shift was measured against the PC's clock as it was. When the PC corrects its
     // clock (a new revision), that correction already covers the same gap: keeping the old
     // shift as well counted it twice (lyrics fell behind, then sprang back at the next line).
-    return EMBED && APPLE_SYNC.key === LYR.key && LYR.key && APPLE_SYNC.rev === LYR.clock.rev ? raw + APPLE_SYNC.shift : raw;
+    const current = EMBED && APPLE_SYNC.key === LYR.key && LYR.key && APPLE_SYNC.data === LYR.data && APPLE_SYNC.rev === LYR.clock.rev;
+    return raw + (current ? APPLE_SYNC.shift : 0);
   }
 
   function rawLyricPosition(now) {
@@ -6085,14 +6097,20 @@
     // Retry missing/fallback lyrics and accept more detailed timing. At equal
     // timing detail, keep successful remote lyrics over the Windows app's copy.
     let shown = null;
+    let asking = true, poked = false;
     const lookAgain = (attempt, delay) => {
       clearTimeout(LYR.recheck);
-      if (attempt >= 4) return;
+      if (attempt >= 5) return;
+      // Nothing beats Apple's own word-by-word lyrics for this very song: no more looking.
+      if (shown?.timing === TIMING.WORD && shown.source === "Apple Music" && !shown.local) return;
       LYR.recheck = setTimeout(async () => {
         if (seq !== LYR.seq || state.panel !== "lyrics") return;
         let next = null;
+        asking = true;
         try { next = await api(lyricsQuery(track, duration), "GET", undefined, 25000); } catch (e) { /* the next try may work */ }
         if (seq !== LYR.seq) return;
+        // Apple's line starts often arrive after the lyrics. They set the clock, nothing is redrawn.
+        if (shown && next?.appleLines) shown.appleLines = next.appleLines;
         if (preferLyricResult(shown, next)) {
           shown = next;
           remember(next);
@@ -6100,13 +6118,26 @@
         } else if (next && !shown && LYR.status === "error") {
           showLyricsStatus("none");  // answered now, and there are none
         }
-        lookAgain(attempt + 1);
-      }, delay ?? [5000, 12000, 30000, 60000][attempt]);
+        answered(attempt + 1);
+      }, delay ?? [2000, 5000, 12000, 30000, 60000][attempt]);
     };
-    LYR.poke = () => { if (seq === LYR.seq) lookAgain(0, 700); };
+    // Something new to look at (Apple Music just saved a lyric file). While an answer is still
+    // on its way this is only noted, so that answer's own slower retry cannot replace it.
+    LYR.poke = () => {
+      if (seq !== LYR.seq) return;
+      if (asking) poked = true;
+      else lookAgain(0, 100);
+    };
+    const answered = (attempt) => {
+      asking = false;
+      const again = poked;
+      poked = false;
+      if (again) lookAgain(0, 100);
+      else lookAgain(attempt);
+    };
 
     const cached = LYR.cache.get(cacheKey);
-    if (cached) { shown = cached; setLyrics(cached); lookAgain(0); return; }
+    if (cached) { shown = cached; setLyrics(cached); answered(0); return; }
     showLyricsStatus("loading");
     try {
       const data = await api(lyricsQuery(track, duration), "GET", undefined, 25000);
@@ -6116,13 +6147,17 @@
         remember(data);
         setLyrics(data);
       } else {
-        showLyricsStatus("none");
+        // Apple's own lyrics can arrive a moment after the websites' "nothing": keep looking
+        // busy that long before saying there are none.
+        setTimeout(() => {
+          if (seq === LYR.seq && !shown && LYR.status === "loading") showLyricsStatus("none");
+        }, 2500);
       }
-      lookAgain(0);
+      answered(0);
     } catch (e) {
       if (seq !== LYR.seq) return;
       showLyricsStatus("error");
-      lookAgain(0);
+      answered(0);
     }
   }
 
@@ -6135,6 +6170,8 @@
     const timing = (data) => order[data.timing] || 0;
     if (timing(candidate) !== timing(current)) return timing(candidate) > timing(current);
     if (!!candidate.local !== !!current.local) return !candidate.local;
+    // The same lyrics, since lined up with Apple's own line starts.
+    if (candidate.source === current.source && candidate.aligned && !current.aligned) return true;
     return rank(candidate) > rank(current);
   }
 
@@ -6402,8 +6439,118 @@
     return value;
   }
 
+  // ---- adlibs written in brackets
+  //
+  // Many files write adlibs into the line itself: "Pop a bean (Pop it, pop it)". They are drawn
+  // the way Apple's marked background vocals are: small, under the line, without the brackets.
+
+  // Where the adlibs are in a line, as [open, close] pairs, or null to leave the line alone.
+  function adlibRanges(text) {
+    const ranges = [];
+    let open = -1;
+    for (let i = 0; i < text.length; i++) {
+      if (/[(（]/.test(text[i])) { if (open >= 0) return null; open = i; }
+      else if (/[)）]/.test(text[i])) {
+        if (open < 0) return null;
+        const inside = text.slice(open + 1, i).trim();
+        const before = text[open - 1] || " ", after = text[i + 1] || " ";
+        // Part of a word: "(be)cause", "word(s)". Scripts without spaces may touch the bracket.
+        const inWord = [before, after].some((c) => /[\p{L}\p{N}]/u.test(c) && !CJK.test(c));
+        // How a word is read, not something sung on top: 運命(さだめ).
+        const reading = /\p{Script=Han}/u.test(before) && /^[\p{Script=Hiragana}\p{Script=Katakana}ー]+$/u.test(inside);
+        const repeat = /^(?:[x×]\s*\d+|\d+\s*[x×]?)$/i.test(inside);
+        if (!inWord && !reading && !repeat && /[\p{L}\p{N}*]/u.test(inside)) ranges.push([open, i]);
+        open = -1;
+      }
+    }
+    if (open >= 0 || !ranges.length) return null;
+    // Nothing sung outside the brackets: the whole line is the adlib, so it stays a line.
+    const rest = text.split("").filter((_, i) => !ranges.some(([a, b]) => i >= a && i <= b)).join("");
+    return /[\p{L}\p{N}*]/u.test(rest) ? ranges : null;
+  }
+
+  // Splits one line (or its romanised copy) into what is sung and its adlibs, or null.
+  function splitAdlibs(source) {
+    const timed = source.words?.length > 0;
+    // Without word times, each written word stands in for a timed one.
+    const words = timed ? source.words : String(source.text || "").split(/\s+/).filter(Boolean).map((x) => ({ x }));
+    let text = "";
+    const from = words.map((word, i) => {
+      const at = text.length;
+      text += String(word.x ?? "") + (word.j === true || i === words.length - 1 ? "" : " ");
+      return at;
+    });
+    const ranges = adlibRanges(text);
+    if (!ranges) return null;
+    // A censored word ends in stars, which count as punctuation but are not.
+    const endsInMark = (x) => /[\p{Po}\p{Pd}]$/u.test(x) && !x.endsWith("*");
+    const main = { words: [], end: -1 }, adlib = { words: [], end: -1 };
+    const add = (part, word, x, start, range) => {
+      if (!x.trim()) return;
+      const last = part.words[part.words.length - 1];
+      // The comma left behind by "(yeah), I'm" goes with the word before the bracket.
+      if (last && part === main && /^[\p{P}]+$/u.test(x.trim()) && !/^[\p{Ps}\p{Pi}"'*]/u.test(x.trim())) {
+        if (!endsInMark(last.x)) last.x = last.x.trimEnd() + x.trim();
+        part.end = start + x.length;
+        return;
+      }
+      if (last) {
+        const between = text.slice(part.end, start);
+        const joined = part === main ? !/\s/.test(between) : range === part.range && !/\s/.test(between);
+        if (joined) last.j = true; else delete last.j;
+        if (part === adlib && range !== part.range && !endsInMark(last.x)) last.x += ",";
+      }
+      const piece = { ...word, x };
+      delete piece.j;
+      part.words.push(piece);
+      part.range = range;
+      part.end = start + x.length;
+    };
+    words.forEach((word, w) => {
+      const x = String(word.x ?? "");
+      let run = "", start = 0, inside = null;
+      const flush = () => { if (run) add(inside ? adlib : main, word, run, start, inside); run = ""; };
+      for (let i = 0; i < x.length; i++) {
+        const at = from[w] + i;
+        const range = ranges.find(([a, b]) => at >= a && at <= b) || null;
+        if (range !== inside) { flush(); inside = range; }
+        if (range && (at === range[0] || at === range[1])) { flush(); continue; }
+        if (!run) start = at;
+        run += x[i];
+      }
+      flush();
+    });
+    const made = (part) => ({ text: lyricWordsText(part.words), words: timed ? part.words : undefined });
+    return main.words.length && adlib.words.length ? { main: made(main), adlib: made(adlib) } : null;
+  }
+
+  function pullOutAdlibs(data) {
+    for (const line of data.lines || []) {
+      if (line.full !== undefined || line.bg?.rom) continue;
+      const parts = splitAdlibs(line);
+      if (!parts) continue;
+      // The romanised copy has to split the same way, or the two would not match any more.
+      const rom = line.rom ? splitAdlibs(line.rom) : null;
+      if (line.rom && !rom) continue;
+      const bg = parts.adlib;
+      if (line.bg?.words?.length && bg.words) bg.words = [...line.bg.words.map((word) => ({ ...word })), ...bg.words].sort((a, b) => a.t - b.t);
+      if (line.bg) bg.text = bg.words ? lyricWordsText(bg.words) : `${line.bg.text}, ${bg.text}`;
+      const span = (words, whole) => (words ? { t: words[0].t, e: Math.max(...words.map((word) => word.e || 0)) } : { t: whole.t, e: whole.e });
+      // Apple Music knows the line by its full text (its clock and tap to seek).
+      line.full = lineText(line);
+      line.bg = { ...bg, ...span(bg.words, line) };
+      line.text = parts.main.text;
+      if (parts.main.words) line.words = parts.main.words;
+      if (rom) {
+        line.bg.rom = { ...rom.adlib, ...span(rom.adlib.words, line.rom) };
+        line.rom = { ...line.rom, ...rom.main, words: rom.main.words };
+      }
+    }
+  }
+
   function setLyrics(data) {
     cancelRomanization();
+    pullOutAdlibs(data);
     try { RLOG.add("lyrics", `loaded source=${data.source} timing=${data.timing} lines=${(data.lines || []).length}`); } catch (e) { /* log only */ }
     LYR.data = data;
     LYR.status = "ready";
@@ -6487,13 +6634,13 @@
           parent.appendChild(node);
         };
         fill(line, "ly-main");
-        if (line.rom) { anyRoman = true; fill(line.rom, "ly-rom"); }
+        if (line.rom && !latinOnly(line)) { anyRoman = true; fill(line.rom, "ly-rom"); }
         // Background vocals and their romanised copy fold away as one box, so the text
         // stays where it is while it fades instead of jumping up onto the line above.
         const bgs = document.createElement("div");
         bgs.className = "ly-bgs";
         fill(line.bg, "ly-bg", bgs);
-        if (bgs.firstChild && line.bg?.rom) { anyRoman = true; fill(line.bg.rom, "ly-bg ly-bg-rom", bgs); }
+        if (bgs.firstChild && line.bg?.rom && !latinOnly(line.bg)) { anyRoman = true; fill(line.bg.rom, "ly-bg ly-bg-rom", bgs); }
         if (bgs.firstChild) { inner.appendChild(bgs); row.bgs = bgs; }
         row.hasBg = !!inner.querySelector(".ly-bg");
       });
@@ -6565,6 +6712,13 @@
     return data.lines.some((line) => needsRomanization(line) || (line.bg && needsRomanization(line.bg)));
   }
 
+  // An English line (any Latin letters and no others) needs no romanised copy. Apple sends one
+  // anyway, often with only a dot or a quote mark written differently.
+  function latinOnly(line) {
+    const text = line.text || line.words?.map((word) => word.x || "").join("") || "";
+    return /\p{Script=Latin}/u.test(text) && !/[^\P{L}\p{Script=Latin}\p{Script=Common}]/u.test(text);
+  }
+
   function needsRomanization(line) {
     const supplied = line.rom?.text?.trim() || line.rom?.words?.some(word => word.x?.trim());
     const text = line.text || line.words?.map(word => word.x || "").join("") || "";
@@ -6572,10 +6726,10 @@
   }
 
   // The mod's page stamps itself on <html>; the Remote's own number is raised by hand.
-  const ROMAN_WORKER_V = document.documentElement.dataset.v || "20261222b";
+  const ROMAN_WORKER_V = document.documentElement.dataset.v || "20261222d";
   // Loading the Japanese dictionary takes a moment, so inside Apple Music the worker stays for
   // the next songs. Phones and browsers get the memory back at once.
-  const ROMAN_KEEP_MS = EMBED ? 180000 : 0;
+  const ROMAN_KEEP_MS = EMBED ? 45000 : 0;
 
   function restRomanizationWorker() {
     clearTimeout(LYR.romanIdle);
@@ -7239,7 +7393,6 @@
   // Background vocals: `show` is the text, `open` is the room it takes. They part ways when
   // a vocal outlasts its line: the text fades where it is, and the room closes with the next
   // line change, so the list never moves twice. Returns whether the layout changed.
-  const LY_BG_EARLY = 0.35;
   function setLyricBgs(row, show, open, snap) {
     if (show !== row.bgShow) {
       row.bgShow = show;
@@ -7274,6 +7427,9 @@
     }
   }
 
+  // A vocal with no more than this left (s) when the list would move on is waited for.
+  const LY_BG_HOLD = 0.35;
+
   function updateLyrics(pos) {
     const rows = LYR.rows;
     if (!rows.length) return;
@@ -7301,7 +7457,13 @@
     // Where the list rests. Once a line has finished and the next one is only a short
     // breath away (a long gap gets the dots instead), the list moves on right away, so
     // the finished line slides up while it dims rather than dimming in place first.
-    const view = !lit && a >= 0 && rows[a + 1] && !rows[a + 1].dots ? a + 1 : a;
+    let view = !lit && a >= 0 && rows[a + 1] && !rows[a + 1].dots ? a + 1 : a;
+    // A background vocal in its last moment (an adlib that ends its line) is sung out first:
+    // the list waits, then moves on and folds it away in one movement.
+    if (LYR.view >= 0 && LYR.view < view && a - LYR.anchor <= 1) {
+      const row = rows[LYR.view], left = row.end + 0.05 - pos;
+      if (row.bgShow && left > 0 && left <= LY_BG_HOLD) view = LYR.view;
+    }
     const moved = a !== LYR.anchor;
     if (moved || lit !== LYR.lit || view !== LYR.view) {
       const first = LYR.anchor < -1;
@@ -7327,9 +7489,7 @@
           animateRow(row, wasState, jumped || !wasState);
         }
         if (row.bgs) {
-          // Nearly over as the list moves on: fold in that same movement.
-          const over = i < view && row.end + 0.05 - pos <= LY_BG_EARLY;
-          const show = next === "on" && !over;
+          const show = next === "on";
           const open = show || (!!row.bgOpen && !shift && !jumped && i < rows.length - 1);
           if (setLyricBgs(row, show, open, jumped)) reflow = true;
         }
@@ -7452,7 +7612,22 @@
       else if (LYR.windowDue && !LYR.moving.size && !LYR.browsing) windowLyricRows(LYR.anchor, true);
       noteLyricFrame(now, performance.now() - work0);
     }
+    if (restLyrics()) return;
     LYR.raf = requestAnimationFrame(lyricFrame);
+  }
+
+  // Inside Apple Music nothing is drawn while nothing can change: the song is paused and every
+  // glide is over, or the lyrics have no timing. The page's four beats a second start the loop
+  // again (syncLyrics), so a resume, a seek or a scroll is picked up at once.
+  function restLyrics() {
+    const own = LYR.clock;
+    const rest = EMBED && (!LYR.timed || (!(own.valid ? own.playing : state.clock.playing)
+      && !state.seeking && !state.pendingSeek && !LYR.moving.size && !LYR.looks.size && !LYR.blurQueue.size
+      && !LYR.windowDue && !LYR.slide.x && !LYR.slide.v && !LYR.browsing));
+    const body = $("lyricsBody");
+    if (body.classList.contains("resting") !== rest) body.classList.toggle("resting", rest);
+    if (rest) LYF.since = 0;  // the gaps between beats are no late frames
+    return rest;
   }
 
   // Frame probe (finds choppy slow-word fills on the iPad): every 10 s with
@@ -7469,6 +7644,7 @@
     if (gap > 24) LYF.late++;
     if (LYR.moving.size) { LYF.glide++; if (gap > 24) LYF.glideLate++; }
     if (now - LYF.since < 10000) return;
+    if (EMBED && !LYF.late) { LYF.since = 0; return; }  // smooth: nothing to report
     const sorted = (a) => a.slice().sort((x, y) => x - y);
     const g = sorted(LYF.gaps), w = sorted(LYF.work), d = sorted(LYF.delays);
     const q = (a, f) => a[Math.min(a.length - 1, Math.floor(a.length * f))].toFixed(1);
@@ -7554,14 +7730,21 @@
         // Inside Apple Music: press Apple's own line (the DLL does it), so Apple seeks itself
         // and no window comes to the front. Repeats of a line are told apart by their order.
         const line = LYR.data.lines[row.lineIndex];
-        const text = line.text || line.words?.map((word) => word.x || "").join("") || "";
-        const nth = LYR.data.lines.slice(0, row.lineIndex).filter((other) => normLine(other.text || other.words?.map((word) => word.x || "").join("")) === normLine(text)).length;
+        const text = lineText(line);
+        const nth = LYR.data.lines.slice(0, row.lineIndex).filter((other) => normLine(lineText(other)) === normLine(text)).length;
         APPLE_SYNC.pendingSeek = target;
-        APPLE_SYNC.seekLine = line;
-        APPLE_SYNC.seekAt = nowMs();
-        // Apple jumps to the line's own start (not our hair-early target).
-        state.anchorSeekToSeconds?.(Math.max(0, row.t - LYR.offset));
-        window.chrome.webview.postMessage({ type: "seekLine", text, nth });
+        // Apple jumps to the start its own file gives the line, which can differ from ours.
+        const landing = appleLineNear(LYR.data, text, row.t)?.t ?? row.t;
+        if (landing - row.t >= 0.25) {
+          // Apple's line starts late: pressing it would skip the first words.
+          APPLE_SYNC.seekTo = null;
+          state.seekToSeconds?.(target);
+        } else {
+          APPLE_SYNC.seekTo = landing;
+          APPLE_SYNC.seekAt = nowMs();
+          state.anchorSeekToSeconds?.(Math.max(0, landing));
+          window.chrome.webview.postMessage({ type: "seekLine", text, nth });
+        }
       } else if (!state.seekToSeconds?.(target)) return;
       haptic("tap");
       LYR.browsing = false;

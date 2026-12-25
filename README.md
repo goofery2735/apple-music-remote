@@ -26,7 +26,7 @@ There's nothing to install first. SETUP installs .NET 10 (the Desktop and ASP.NE
 - Output: switch the Windows default playback device (speakers, headphones, HDMI, Bluetooth)
 - Search the Apple Music catalog from the phone and play or queue a song
 - Read Apple Music's **Up Next** queue
-- Lyrics tab: word-by-word highlighting, the second singer of a duet on the right and background vocals in small type, when the song has them. Shows a romanised line for Japanese, Chinese and Korean songs when Apple supplies one. The host reads the lyric files the Apple Music app itself saves on disk first, then (only if you paste your own Apple Music keys, see below) Apple's lyrics service, then free web services, so it never touches Apple Music's window
+- Lyrics tab: word-by-word highlighting, the second singer of a duet on the right and background vocals in small type, when the song has them. Adlibs written in brackets are shown small too, and line-by-line lyrics that Apple has timed late are moved earlier when every other timing of the song on LRCLIB agrees. Shows a romanised line for Japanese, Chinese and Korean songs when Apple supplies one. The host reads the lyric files the Apple Music app itself saves on disk first, then (only if you paste your own Apple Music keys, see below) Apple's lyrics service, then free web services, so it never touches Apple Music's window
 - A local fallback queue when Apple Music's UI cannot be driven
 
 ## How queueing works
@@ -40,7 +40,7 @@ The host never sees your Apple ID or password. Queueing goes through the signed-
 
 ## What leaves your PC
 
-- **Lyrics lookups.** For each song played, the title, artist, album and length are sent to these free lyrics sites: lrc.red, LyricsPlus (lyricsplus.binimum.org) and LRCLIB (lrclib.net). Results are cached on the PC, so each song is looked up once.
+- **Lyrics lookups.** For each song played, the title, artist, album and length are sent to these free lyrics sites: lrc.red, LyricsPlus (lyricsplus.binimum.org) and LRCLIB (lrclib.net). Results are cached on the PC, so a song is not looked up every time it plays. For line-by-line lyrics from Apple, LRCLIB is also asked for other timings of the song, by title and artist, to see if Apple's run late.
 - **Covers and search.** Song names go to Apple's public iTunes Search API (itunes.apple.com) and, when that misses, Deezer's public search (api.deezer.com).
 - **Apple's own lyrics (optional, off unless you turn it on).** The tray item **Paste Apple Music keys (for lyrics)** stores two values you copy from your own signed-in music.apple.com tab: the site's developer key and your `media-user-token`. The `media-user-token` is a sign-in token for your Apple Music account, so treat it like a password. The host keeps both encrypted with Windows' per-user protection (DPAPI) in `config.json` and sends them only to Apple's `amp-api.music.apple.com` to fetch word-timed lyrics. To remove them, delete `AppleMediaUserTokenProtected` and `AppleDeveloperTokenProtected` from `config.json` while the host is stopped.
 

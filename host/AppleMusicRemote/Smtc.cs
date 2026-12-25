@@ -123,6 +123,9 @@ public sealed class SmtcService
     private const double GateSound = 0.0005;
     private const double GateNoGap = 0.4;
     private const double GateDeadline = 3.5;
+    // A jump or a resume is back within a second. Not heard by then, the sound was missed: go
+    // on with the estimate rather than leave the lyrics standing still.
+    private const double GateDeadlineShort = 1.2;
     private bool _gateArmed;
     private double _gateFrom;
     private string _gateKind = "";
@@ -163,7 +166,7 @@ public sealed class SmtcService
                 else if (peak < GateSilence) _gateSilent = true;
                 else if (peak > GateSound && _gateSilent) outcome = ReleaseGate(now, elapsed);
                 else if (!_gateSilent && elapsed > GateNoGap) outcome = DropGate($"no gap in the sound after {elapsed:F2}s, kept the estimate");
-                if (outcome is null && elapsed > GateDeadline) outcome = DropGate($"still quiet after {elapsed:F2}s, kept the estimate");
+                if (outcome is null && elapsed > (_gateKind == "track" ? GateDeadline : GateDeadlineShort)) outcome = DropGate($"still quiet after {elapsed:F2}s, kept the estimate");
             }
             if (outcome is not null)
             {

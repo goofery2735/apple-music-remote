@@ -51,6 +51,8 @@ public sealed class LyricsDto
     public bool Local { get; set; }
     public List<string>? Writers { get; set; }
     public List<LyricLineDto> Lines { get; set; } = new();
+    // Seconds every line was moved by, to line up with Apple's own line starts.
+    public double? Aligned { get; set; }
     public DateTime SavedAt { get; set; }
     public int Matcher { get; set; }
 }
@@ -138,9 +140,155 @@ public sealed class LyricsService
         // The cached copy is shared with other requests that may be sending it right now,
         // so the romanisation passes below work on a copy of their own.
         var lyrics = Json.Deserialize<LyricsDto>(Json.Serialize(cached)) ?? cached;
+        if (!ReferenceEquals(lyrics, cached)) AlignWithApple(lyrics, title, artist, album, duration);
+        if (!ReferenceEquals(lyrics, cached)) await FixLateLinesAsync(lyrics, title, artist, album, duration);
         AddKoreanRomanisation(lyrics);
         TimeUntimedRomanisation(lyrics);
         return lyrics;
+    }
+
+    // ---------------------------------------------------------------- lining up with Apple
+    //
+    // Lyrics from elsewhere can be timed well but all early or late by the
+    // same amount. Apple's own file says when each line really starts, so the two are matched by
+    // their line starts. The same as lineOffset in am-lyrics/page/lyrics-fetch.js.
+    private const double AlignMax = 10, AlignMin = 0.15;
+
+    // The seconds to add to `lines` (0 when they agree already), or null when no single amount
+    // explains the difference.
+    internal static double? LineOffset(List<LyricLineDto> lines, List<LyricLineDto> apple)
+    {
+        static List<LyricLineDto> Usable(List<LyricLineDto> list) => list.Where(l => l.Text.Length > 0 && l.T > 0).ToList();
+        static double Middle(List<double> values) => values.OrderBy(v => v).ElementAt(values.Count / 2);
+        static double Settle(double value) => Math.Abs(value) < AlignMin ? 0 : Math.Round(value, 3);
+        var mine = Usable(lines);
+        var theirs = Usable(apple);
+
+        // By text: the same line, the same number of times in both, each with its own partner.
+        static Dictionary<string, List<double>> ByText(List<LyricLineDto> list) =>
+            list.Select(l => (Key: Norm(l.Text), l.T)).Where(l => l.Key.Length > 0)
+                .GroupBy(l => l.Key).ToDictionary(g => g.Key, g => g.Select(l => l.T).ToList());
+        var known = ByText(theirs);
+        var gaps = new List<double>();
+        foreach (var (key, times) in ByText(mine))
+            if (known.TryGetValue(key, out var others) && others.Count == times.Count)
+                gaps.AddRange(times.Select((t, i) => others[i] - t));
+        if (gaps.Count >= 4)
+        {
+            var offset = Middle(gaps);
+            var agree = gaps.Where(gap => Math.Abs(gap - offset) <= 0.4).ToList();
+            return agree.Count >= gaps.Count * 0.6 && Math.Abs(offset) <= AlignMax ? Settle(Middle(agree)) : null;
+        }
+
+        // By rhythm, for the same words written differently (simplified and traditional Chinese):
+        // the shift that puts the most line starts on top of each other, if it clearly wins.
+        var fewest = Math.Min(mine.Count, theirs.Count);
+        if (fewest < 10) return null;
+        List<double> Hits(double offset)
+        {
+            var found = new List<double>();
+            var j = 0;
+            foreach (var line in mine)
+            {
+                var t = line.T + offset;
+                while (j + 1 < theirs.Count && Math.Abs(theirs[j + 1].T - t) <= Math.Abs(theirs[j].T - t)) j++;
+                if (Math.Abs(theirs[j].T - t) <= 0.25) found.Add(theirs[j].T - line.T);
+            }
+            return found;
+        }
+        var steps = Enumerable.Range(-(int)AlignMax * 10, (int)AlignMax * 20 + 1).Select(i => (Offset: i / 10.0, Found: Hits(i / 10.0))).ToList();
+        var best = steps.MaxBy(s => s.Found.Count);
+        var rival = steps.Where(s => Math.Abs(s.Offset - best.Offset) > 0.6).Max(s => s.Found.Count);
+        if (best.Found.Count < fewest * 0.7 || best.Found.Count < rival * 1.5) return null;
+        return Settle(Middle(best.Found));
+    }
+
+    private static void Shift(LyricsDto lyrics, double by)
+    {
+        double Moved(double t) => Math.Max(0, Math.Round(t + by, 3));
+        void Move(LyricLineDto? line)
+        {
+            if (line is null) return;
+            if (line.T != 0 || line.E != 0) { line.T = Moved(line.T); line.E = Moved(line.E); }
+            foreach (var word in line.Words ?? new()) { word.T = Moved(word.T); word.E = Moved(word.E); }
+            Move(line.Bg);
+            Move(line.Rom);
+        }
+        foreach (var line in lyrics.Lines) Move(line);
+        lyrics.Aligned = by;
+    }
+
+    private void AlignWithApple(LyricsDto lyrics, string title, string artist, string? album, double duration)
+    {
+        if (lyrics.Timing is not (LyricsTiming.Word or LyricsTiming.Line) || lyrics.Source == "Apple Music") return;
+        (artist, album) = ArtistText.SplitAlbum(artist, album);
+        // Only a file that is surely this very recording, with times of its own.
+        var apple = LocalFallback(title.Trim(), artist.Trim(), (album ?? "").Trim(), duration, sureOnly: true);
+        if (apple?.Timing is not (LyricsTiming.Word or LyricsTiming.Line)) return;
+        if (LineOffset(lyrics.Lines, apple.Lines) is not { } by || by == 0) return;
+        Shift(lyrics, by);
+        Log.Info($"lyrics: '{title}' from {lyrics.Source}: moved {by:+0.00;-0.00}s to line up with Apple's lines");
+    }
+
+    // ---------------------------------------------------------------- late Apple lines
+    //
+    // Apple's line by line files run late on some songs, all lines by about the same amount
+    // ("Hello Alone" by a second). LRCLIB holds copies timed by other people. When every copy of
+    // this recording says Apple is late, the lines are moved earlier by the smallest of their
+    // answers, so they never end up early. One copy that disagrees, and nothing is moved.
+    // The same as fixLateLines in am-lyrics/page/lyrics-fetch.js.
+    private const double LateMin = 0.3, LateMax = 2;
+    private readonly ConcurrentDictionary<string, Lazy<Task<(double By, int Copies)?>>> _late = new();
+
+    // Null when the site did not answer: asked again next time.
+    private async Task<(double By, int Copies)?> MeasureLateAsync(List<LyricLineDto> lines, string title, string artist, string album, double duration)
+    {
+        var own = lines.Select(l => Norm(l.Text)).Where(t => t.Length > 0).ToHashSet();
+        var answers = new Dictionary<string, double>();
+        async Task<bool> Ask(string name, string by)
+        {
+            using var doc = await GetJsonAsync($"https://lrclib.net/api/search?track_name={Uri.EscapeDataString(name)}" + (by.Length > 0 ? $"&artist_name={Uri.EscapeDataString(by)}" : ""));
+            if (doc is null) return false;
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return true;
+            foreach (var row in doc.RootElement.EnumerateArray())
+            {
+                var synced = Str(row, "syncedLyrics");
+                if (synced.Length == 0 || answers.ContainsKey(synced) || Math.Abs(Num(row, "duration") - duration) > 1.5) continue;
+                var copy = ParseLrc(synced, duration);
+                // Singers are often written differently there, so the words show it is the same song.
+                var shared = copy.Select(l => Norm(l.Text)).Where(own.Contains).Distinct().Count();
+                if (shared < 4 || shared < own.Count / 2.0) continue;
+                if (LineOffset(lines, copy) is { } offset) answers[synced] = offset;
+            }
+            return true;
+        }
+        if (!await Ask(BaseTitle(title), "") || !await Ask(BaseTitle(title), FirstArtist(artist))) return null;
+        if (answers.Count == 0 && IsLatinTitle(title) && lines.Any(l => !IsLatinTitle(l.Text)))
+            foreach (var name in await OriginalTitlesAsync(title, artist, album, duration, CancellationToken.None))
+                if (!await Ask(name, "")) return null;
+        var least = answers.Count > 0 ? answers.Values.Max() : 0;
+        return (least <= -LateMin && least >= -LateMax ? least : 0, answers.Count);
+    }
+
+    private async Task FixLateLinesAsync(LyricsDto lyrics, string title, string artist, string? album, double duration)
+    {
+        if (lyrics.Timing != LyricsTiming.Line || lyrics.Source?.StartsWith("Apple Music", StringComparison.Ordinal) != true || duration <= 0) return;
+        (artist, album) = ArtistText.SplitAlbum(artist, album);
+        var key = string.Join('|', title, artist, album, Math.Round(duration), lyrics.Source);
+        if (_late.Count > 50 && !_late.ContainsKey(key)) _late.Clear();
+        var lines = Json.Deserialize<List<LyricLineDto>>(Json.Serialize(lyrics.Lines)) ?? new();
+        var (name, singer, record) = (title.Trim(), artist.Trim(), (album ?? "").Trim());
+        var job = _late.GetOrAdd(key, _ => new(() => MeasureLateAsync(lines, name, singer, record, duration))).Value;
+        try
+        {
+            // Not known in time: the remote asks again a moment later.
+            if (await Task.WhenAny(job, Task.Delay(1200)) != job) return;
+            if (await job is not { } late) { _late.TryRemove(key, out var _); return; }
+            if (late.By == 0) return;
+            Shift(lyrics, late.By);
+            Log.Info($"lyrics: '{title}' from {lyrics.Source}: Apple's lines run late, moved {late.By:0.00}s ({late.Copies} other timings agree)");
+        }
+        catch (Exception ex) { _late.TryRemove(key, out var _); Log.Warn("lyrics: late check failed: " + ex.Message); }
     }
 
     // ---------------------------------------------------------------- Korean, romanised by rule
@@ -389,9 +537,9 @@ public sealed class LyricsService
         }))).Value;
     }
 
-    private LyricsDto? LocalFallback(string title, string artist, string album, double duration)
+    private LyricsDto? LocalFallback(string title, string artist, string album, double duration, bool sureOnly = false)
     {
-        try { return FromAppleMusic(title, artist, album, duration); }
+        try { return FromAppleMusic(title, artist, album, duration, sureOnly); }
         catch (Exception ex) { Log.Warn("lyrics: Apple Music file read failed: " + ex.Message); return null; }
     }
 
@@ -623,7 +771,7 @@ public sealed class LyricsService
         }
     }
 
-    private LyricsDto? FromAppleMusic(string title, string artist, string album, double duration)
+    private LyricsDto? FromAppleMusic(string title, string artist, string album, double duration, bool sureOnly)
     {
         var files = ScanAppleFiles();
         if (files.Count == 0) return null;
@@ -634,6 +782,7 @@ public sealed class LyricsService
 
         AppleFile? best = null;
         var bestScore = -1.0;
+        var bestLength = 0.0;
         var unknown = new List<AppleFile>();
         lock (_appleGate)
         {
@@ -660,9 +809,11 @@ public sealed class LyricsService
                     + (sameAlbum ? 30 : 0)
                     + (Norm(entry.Title) == Norm(title) ? 4 : 0)
                     + (file.Written - DateTime.UtcNow).TotalDays / 1000;
-                if (score > bestScore) { bestScore = score; best = file; }
+                if (score > bestScore) { bestScore = score; best = file; bestLength = length; }
             }
         }
+        // Named by the store and as long as the song, or it is not surely this recording.
+        if (sureOnly && (best is null || !DurationMatches(duration, bestLength))) return null;
         best ??= unknown.Select(f => f.Id).Distinct().Count() == 1 ? unknown[0] : null;
         if (best is null) return null;
 
@@ -675,7 +826,7 @@ public sealed class LyricsService
     }
 
     // Raise when a matching fix makes saved answers doubtful.
-    private const int MatcherVersion = 3;
+    private const int MatcherVersion = 5;
 
     private static LyricsDto? ReadDisk(string key)
     {
@@ -689,7 +840,9 @@ public sealed class LyricsService
             // in case a better version has appeared.
             if (dto.Timing != LyricsTiming.Word && DateTime.UtcNow - dto.SavedAt > TimeSpan.FromDays(7)) return null;
             // Older versions could save another song's lyrics, from any source: look those up again.
-            if (dto.Matcher != MatcherVersion) return null;
+            // So are answers without word timing (more places are asked for it since) and QQ Music's
+            // (no longer used).
+            if (dto.Matcher != MatcherVersion && !(dto.Matcher >= 3 && dto.Timing == LyricsTiming.Word && dto.Source?.StartsWith("QQ") != true)) return null;
             return FixLiteralBreaks(dto);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { Log.WarnEvery("lyrics.disk." + key, $"lyrics cache read failed for {key}: {ex.Message}"); return null; }
@@ -1202,8 +1355,10 @@ public sealed class LyricsService
         if (!anyTimed)
         {
             if (plain.Count == 0) return null;
-            dto.Timing = LyricsTiming.Plain;
-            dto.Lines = plain.Select(text => new LyricLineDto { Text = text }).ToList();
+            var stamped = ParseStamped(plain);
+            dto.Timing = stamped is null ? LyricsTiming.Plain : LyricsTiming.Line;
+            dto.Lines = stamped ?? plain.Select(text => new LyricLineDto { Text = text }).ToList();
+            dto.Duet = dto.Lines.Any(l => l.Side == 1);
         }
         else
         {
@@ -1216,6 +1371,39 @@ public sealed class LyricsService
         var writers = doc.Descendants().Where(e => e.Name.LocalName == "songwriter").Select(e => e.Value.Trim()).Where(v => v.Length > 0).Distinct().ToList();
         if (writers.Count > 0) dto.Writers = writers;
         return dto.Lines.Count > 0 ? dto : null;
+    }
+
+    // Some songs reach Apple as an .lrc text pasted in as plain words: "[02:24.66]..." with the
+    // time in front of every line, the singer's name on a line of its own ("楠：") and the
+    // credits on top. Returns the timed lines, or null for ordinary untimed lyrics. The same as
+    // parseStamped in am-lyrics/page/lyrics-fetch.js.
+    private static List<LyricLineDto>? ParseStamped(List<string> plain)
+    {
+        var text = string.Join('\n', plain);
+        var all = ParseLrc(text, 0);
+        if (all.Count < 5 || all.Count < plain.Count * 0.6) return null;
+        // "[offset:500]" means every line comes half a second sooner.
+        var offset = Regex.Match(text, @"^\[offset:\s*([+-]?\d+)\]", RegexOptions.IgnoreCase | RegexOptions.Multiline);
+        if (offset.Success && double.TryParse(offset.Groups[1].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var ms) && ms != 0)
+            foreach (var line in all) { line.T = Math.Max(0, Math.Round(line.T - ms / 1000, 3)); line.E = Math.Max(0, Math.Round(line.E - ms / 1000, 3)); }
+        // The title, then "words: someone", "music: someone" and so on, before anyone sings.
+        static bool IsCredit(string line) => Regex.IsMatch(line, @"^[^:：]{1,12}[:：]\s*\S");
+        var top = IsCredit(all[0].Text) ? 0 : 1;
+        var first = top;
+        while (first < all.Count && IsCredit(all[first].Text)) first++;
+        if (first - top >= 2) all.RemoveRange(0, first);
+        static string? Label(string line) => Regex.Match(line, @"^([^\s:：]{1,8})[:：]$") is { Success: true } m ? m.Groups[1].Value : null;
+        static bool Together(string name) => Regex.IsMatch(name, "^(?:合|齐|齊|合唱|all|both|together)$", RegexOptions.IgnoreCase);
+        var singers = all.Select(l => Label(l.Text)).OfType<string>().Where(name => !Together(name)).Distinct().ToList();
+        var lines = new List<LyricLineDto>();
+        var side = 0;
+        foreach (var line in all)
+        {
+            if (Label(line.Text) is { } name) { side = singers.Count > 1 && !Together(name) ? singers.IndexOf(name) % 2 : 0; continue; }
+            if (side == 1) line.Side = 1;
+            lines.Add(line);
+        }
+        return lines.Count > 0 ? lines : null;
     }
 
     private static bool Skipped(XElement e)
@@ -1312,9 +1500,61 @@ public sealed class LyricsService
 
     // ---------------------------------------------------------------- LyricsPlus (Apple, Musixmatch)
 
+    // How the singers sign their songs at home: "Mao Buyi, Mika Nakashima" -> "Mao Buyi, 中島美嘉".
+    // The store's artist page keeps the Latin name, but the songs in the home store do not. Empty
+    // when nobody is written differently there.
+    private async Task<string> HomeArtistAsync(string artist)
+    {
+        static List<JsonElement> Rows(JsonDocument? doc) =>
+            doc is not null && doc.RootElement.TryGetProperty("results", out var rows) && rows.ValueKind == JsonValueKind.Array ? rows.EnumerateArray().ToList() : [];
+        var names = Regex.Split(artist, @"\s*[,&、]\s*").Where(n => n.Length > 0).Take(3).ToList();
+        var country = string.IsNullOrWhiteSpace(_config.Country) ? "US" : _config.Country;
+        var home = await Task.WhenAll(names.Select(async name =>
+        {
+            if (!IsLatinTitle(name)) return name;
+            using var found = await GetJsonAsync($"https://itunes.apple.com/search?entity=musicArtist&limit=5&country={Uri.EscapeDataString(country)}&term={Uri.EscapeDataString(name)}", 5, CancellationToken.None);
+            var id = Rows(found).Where(r => Norm(Str(r, "artistName")) == Norm(name)).Select(r => (long)Num(r, "artistId")).FirstOrDefault();
+            if (id == 0) return name;
+            foreach (var c in new[] { "JP", "KR", "TW" })
+            {
+                using var list = await GetJsonAsync($"https://itunes.apple.com/lookup?id={id}&entity=song&limit=5&country={c}", 5, CancellationToken.None);
+                var signed = Rows(list).Where(r => (long)Num(r, "artistId") == id).Select(r => Str(r, "artistName"))
+                    .FirstOrDefault(n => n.Length > 0 && !IsLatinTitle(n) && n.IndexOfAny([',', '&', '、']) < 0);
+                if (signed is not null) return Regex.Replace(signed, @"\s+", "");
+            }
+            return name;
+        }));
+        var joined = string.Join(", ", home);
+        return joined == string.Join(", ", names) ? "" : joined;
+    }
+
+    // It knows many Japanese, Korean and Chinese songs only by the names used at home: nothing
+    // for "Yoru ni Kakeru", Apple's word timing for "夜に駆ける". With nothing word by word, ask again with the song's own title, then with the singers' own names.
+    // That can take longer than the other sources get; remotes take it over when it arrives.
     private async Task<LyricsDto?> FromLyricsPlusAsync(string title, string artist, string album, double duration, CancellationToken cancellationToken)
     {
-        var query = $"title={Uri.EscapeDataString(title)}&artist={Uri.EscapeDataString(artist)}";
+        var found = await AskLyricsPlusAsync(title, artist, album, duration, cancellationToken);
+        if (found?.Timing == LyricsTiming.Word) return found;
+        async Task<bool> TryAs(string name, string by)
+        {
+            var other = await AskLyricsPlusAsync(name, by, "", duration, CancellationToken.None);
+            if (other is not null && (found is null || other.Timing == LyricsTiming.Word)) found = other;
+            return found?.Timing == LyricsTiming.Word;
+        }
+        var latin = IsLatinTitle(title);
+        var titles = latin ? await OriginalTitlesAsync(title, artist, album, duration, CancellationToken.None) : [title];
+        if (titles.Count == 0) return found;
+        if (latin) foreach (var name in titles) if (await TryAs(name, artist)) return found;
+        var home = await HomeArtistAsync(artist);
+        if (home.Length > 0) foreach (var name in titles) if (await TryAs(name, home)) return found;
+        return found;
+    }
+
+    private async Task<LyricsDto?> AskLyricsPlusAsync(string title, string artist, string album, double duration, CancellationToken cancellationToken)
+    {
+        // Without QQ Music: each of its lines is a little early or late in its own way, and it puts
+        // credits among the words.
+        var query = $"title={Uri.EscapeDataString(title)}&artist={Uri.EscapeDataString(artist)}&source=apple,lyricsplus,deezer,musixmatch-word,musixmatch";
         if (album.Length > 0) query += $"&album={Uri.EscapeDataString(album)}";
         if (duration > 0) query += $"&duration={Math.Round(duration).ToString(CultureInfo.InvariantCulture)}";
         using var doc = await GetJsonAsync("https://lyricsplus.binimum.org/v2/lyrics/get?" + query, 8, cancellationToken);
@@ -1351,6 +1591,7 @@ public sealed class LyricsService
 
         var dto = new LyricsDto { Source = "LyricsPlus" };
         var source = meta.ValueKind == JsonValueKind.Object ? Str(meta, "source") : "";
+        if (Regex.IsMatch(source, @"\bqq\b", RegexOptions.IgnoreCase)) return null;
         if (source.Contains("Apple", StringComparison.OrdinalIgnoreCase)) dto.Source = "Apple Music (LyricsPlus)";
         else if (source.Length > 0) dto.Source = source + " (LyricsPlus)";
         var anyWords = false;
@@ -1430,6 +1671,30 @@ public sealed class LyricsService
 
     // ---------------------------------------------------------------- LRCLIB (line by line)
 
+    // The timed lines of an .lrc text. The last one ends with the song.
+    private static List<LyricLineDto> ParseLrc(string synced, double duration)
+    {
+        var lines = new List<LyricLineDto>();
+        foreach (var raw in synced.Split('\n'))
+        {
+            // A repeated line can carry all its times at once: [00:10.00][01:20.00]text
+            var match = Regex.Match(raw, @"^\s*((?:\[\d+:\d+(?:\.\d+)?\]\s*)+)(.*)$");
+            if (!match.Success) continue;
+            foreach (Match at in Regex.Matches(match.Groups[1].Value, @"\[(\d+):(\d+(?:\.\d+)?)\]"))
+                lines.Add(new LyricLineDto
+                {
+                    T = int.Parse(at.Groups[1].Value, CultureInfo.InvariantCulture) * 60 + double.Parse(at.Groups[2].Value, CultureInfo.InvariantCulture),
+                    Text = match.Groups[2].Value.Trim(),
+                });
+        }
+        lines = lines.OrderBy(l => l.T).ToList();
+        // A line lasts until the next one starts. Empty lines only mark a pause.
+        for (var i = 0; i < lines.Count; i++)
+            lines[i].E = i + 1 < lines.Count ? lines[i + 1].T : (duration > 0 ? duration : lines[i].T + 5);
+        lines.RemoveAll(l => l.Text.Length == 0);
+        return lines;
+    }
+
     private async Task<LyricsDto?> FromLrcLibAsync(string title, string artist, string album, double duration, CancellationToken cancellationToken)
     {
         JsonElement? pick = null;
@@ -1474,23 +1739,7 @@ public sealed class LyricsService
             var synced = Str(pick.Value, "syncedLyrics");
             if (synced.Length > 0)
             {
-                foreach (var raw in synced.Split('\n'))
-                {
-                    // A repeated line can carry all its times at once: [00:10.00][01:20.00]text
-                    var match = Regex.Match(raw, @"^\s*((?:\[\d+:\d+(?:\.\d+)?\]\s*)+)(.*)$");
-                    if (!match.Success) continue;
-                    foreach (Match at in Regex.Matches(match.Groups[1].Value, @"\[(\d+):(\d+(?:\.\d+)?)\]"))
-                        dto.Lines.Add(new LyricLineDto
-                        {
-                            T = int.Parse(at.Groups[1].Value, CultureInfo.InvariantCulture) * 60 + double.Parse(at.Groups[2].Value, CultureInfo.InvariantCulture),
-                            Text = match.Groups[2].Value.Trim(),
-                        });
-                }
-                dto.Lines = dto.Lines.OrderBy(l => l.T).ToList();
-                // A line lasts until the next one starts. Empty lines only mark a pause.
-                for (var i = 0; i < dto.Lines.Count; i++)
-                    dto.Lines[i].E = i + 1 < dto.Lines.Count ? dto.Lines[i + 1].T : (duration > 0 ? duration : dto.Lines[i].T + 5);
-                dto.Lines.RemoveAll(l => l.Text.Length == 0);
+                dto.Lines = ParseLrc(synced, duration);
                 if (dto.Lines.Count > 0)
                 {
                     dto.Timing = LyricsTiming.Line;

@@ -149,25 +149,111 @@ function isCantonese(text, hint) {
   return /^(yue|zh-(hant-)?hk)\b/i.test(hint) || new Set(text.match(cantoneseOnly)).size >= 2;
 }
 
+// One song can mix languages (a Mandarin and Japanese duet), so every phrase is told apart by
+// itself. Kana is Japanese and hangul is Korean. Chinese characters alone could be either, so
+// they are judged by the ones only one side writes: characters missing from the other side's
+// own character set, plus everyday Chinese ones that modern Japanese does not use.
+const chineseOnly = /[你您妳她們這哪嗎吧呢啊麼沒很讓說會來對從裡國變氣樣聽點當發經與將應實覺擁淚藉]/u;
+let charsets = null;
+function charsetOf(label, leads, trails) {
+  const bytes = [];
+  for (const [leadFrom, leadTo] of leads) for (let lead = leadFrom; lead <= leadTo; lead++) {
+    for (const [from, to] of trails) for (let trail = from; trail <= to; trail++) bytes.push(lead, trail);
+  }
+  return new Set(new TextDecoder(label).decode(new Uint8Array(bytes)));
+}
+
+// "zh", "ja", or "" when the characters do not say.
+function hanLanguage(text) {
+  charsets ||= {
+    japanese: charsetOf("shift_jis", [[0x88, 0x9f], [0xe0, 0xea]], [[0x40, 0x7e], [0x80, 0xfc]]),
+    simplified: charsetOf("gbk", [[0xb0, 0xf7]], [[0xa1, 0xfe]]),
+    traditional: charsetOf("big5", [[0xa4, 0xc6], [0xc9, 0xf9]], [[0x40, 0x7e], [0xa1, 0xfe]]),
+  };
+  let score = 0;
+  for (const x of text) {
+    if (x === "々") score--;
+    else if (!han.test(x)) continue;
+    else if (chineseOnly.test(x) || !charsets.japanese.has(x)) score++;
+    else if (!charsets.simplified.has(x) && !charsets.traditional.has(x)) score--;
+  }
+  return score > 0 ? "zh" : score < 0 ? "ja" : "";
+}
+
+// Cuts every line into runs of one language: [{ start, end, language }], language "" when there
+// is nothing to romanise. Spaces, punctuation and Latin words stay with the run before them.
+function languageRuns(texts, hint) {
+  const hinted = /^ja\b/i.test(hint) ? "ja" : /^(zh|yue)\b/i.test(hint) ? "zh" : "";
+  const mayBeJapanese = hinted === "ja" || texts.some(text => kana.test(text));
+  const lines = texts.map(text => [...text.matchAll(/[^\s()\[\]"“”（）「」『』、，。,!?！？…]+/gu)].map(match => {
+    const x = match[0];
+    const chunk = { start: match.index, language: "" };
+    if (hangul.test(x)) chunk.language = "ko";
+    else if (kana.test(x)) chunk.language = "ja";
+    else if (han.test(x)) {
+      chunk.language = mayBeJapanese ? hanLanguage(x) : "zh";
+      chunk.unsure = !chunk.language;
+    } else return null;
+    // Chinese lyrics borrow a lone の.
+    if (chunk.language === "ja" && hinted !== "ja" && /^[^\u3040-\u30ff]*の[^\u3040-\u30ff]*$/u.test(x) && hanLanguage(x) === "zh") chunk.language = "zh";
+    return chunk;
+  }).filter(Boolean));
+
+  // A phrase that does not say goes with the rest of its line, else with the nearest line that
+  // does. One odd line is not enough to call the lines around it Chinese.
+  const sure = lines.map(chunks => chunks.find(chunk => chunk.language === "ja" || chunk.language === "zh")?.language || "");
+  const mixed = hinted === "zh" || sure.filter(language => language === "zh").length >= 2;
+  const nearest = (index) => {
+    if (!mixed) return "ja";
+    for (let step = 1; step < lines.length; step++) {
+      const language = sure[index - step] || sure[index + step];
+      if (language) return language;
+    }
+    return hinted || "ja";
+  };
+  return lines.map((chunks, index) => {
+    const runs = [];
+    for (const chunk of chunks) {
+      const language = chunk.unsure ? sure[index] || nearest(index) : chunk.language;
+      const last = runs[runs.length - 1];
+      if (last?.language === language) continue;
+      if (last) last.end = chunk.start;
+      runs.push({ start: last ? chunk.start : 0, end: texts[index].length, language });
+    }
+    return runs;
+  });
+}
+
+const readers = { ko: koreanSegments, ja: japaneseSegments, zh: chineseSegments };
+async function segmentsFor(text, runs, cantonese) {
+  const segments = [];
+  for (const { start, end, language } of runs) {
+    const part = text.slice(start, end);
+    const found = language === "zh" && cantonese ? [{ start: 0, end: part.length, x: part }] : await readers[language](part);
+    for (const segment of found) segments.push({ ...segment, start: segment.start + start, end: segment.end + start });
+  }
+  return segments;
+}
+
 self.onmessage = async ({ data }) => {
-  const { id, lines, language: hint } = data;
+  const { id, lines, language } = data;
+  const hint = language || "";
   latestRequest = id;
   try {
-    const combined = lines.map(line => line.text || line.words?.map(word => word.x).join("") || "").join("\n");
-    const japanese = /^ja\b/i.test(hint || "") || kana.test(combined);
-    const cantonese = !japanese && isCantonese(combined, hint || "");
+    const sources = lines.map(sourceFor);
+    const runs = languageRuns(sources.map(source => source.text), hint);
+    const chinese = sources.flatMap(({ text }, index) =>
+      runs[index].filter(run => run.language === "zh").map(run => text.slice(run.start, run.end))).join("\n");
+    const cantonese = isCantonese(chinese, hint);
     const results = [];
     for (let index = 0; index < lines.length; index++) {
       if (id !== latestRequest) return;
       const line = lines[index];
       if (line.rom?.text?.trim() || line.rom?.words?.some(word => word.x?.trim())) continue;
-      const source = sourceFor(line);
-      let segments, language;
-      if (hangul.test(source.text)) { language = "ko"; segments = koreanSegments(source.text); }
-      else if (kana.test(source.text) || (japanese && han.test(source.text))) { language = "ja"; segments = await japaneseSegments(source.text); }
-      else if (han.test(source.text) && !cantonese) { language = "zh"; segments = chineseSegments(source.text); }
-      else continue;
-      const rom = alignedLine(line, source, segments, language);
+      const readable = runs[index].filter(run => !(run.language === "zh" && cantonese));
+      if (!readable.length) continue;
+      const segments = await segmentsFor(sources[index].text, runs[index], cantonese);
+      const rom = alignedLine(line, sources[index], segments, readable[0].language);
       if (rom) results.push({ index, rom });
     }
     if (id === latestRequest) self.postMessage({ id, results });
